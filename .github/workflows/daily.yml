@@ -33,4 +33,5 @@ jobs:
           PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           JOBSCOUT_REPORT_URL: ${{ secrets.JOBSCOUT_REPORT_URL }}
+          HIMALAYAS_API_KEY: ${{ secrets.HIMALAYAS_API_KEY }}
         run: node src/index.ts

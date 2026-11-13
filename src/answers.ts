@@ -66,6 +66,28 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+export const PORTFOLIO_URL = 'https://get-unmarked.vercel.app/join/SCOUT-7PWPC';
+
+/** Short drafts use the same verified skill names and project facts as answers. */
+export function applicationDrafts(job: Scored, profile: any): { summary: string; message: string; searchUrl: string } {
+  const skills = [...new Set(job.matched.map((skill) => NICE[skill] ?? skill))].slice(0, 5);
+  const project = profile.projects?.[rankProjects(job, profile)[0]]?.lead;
+  const summary = [
+    profile.stories?.intro,
+    skills.length ? `Relevant skills include ${list(skills)}.` : profile.stories?.stack,
+    project,
+    `Based in ${profile.basedIn}.`,
+  ].filter(Boolean).join('\n');
+  const shorten = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit - 3).trimEnd()}...` : text;
+  const opening = `Hi, I'm ${shorten(profile.name, 40)}. I'm interested in the ${shorten(job.title, 85)} role at ${shorten(job.company, 55)}.`;
+  const work = `My work: ${PORTFOLIO_URL}`;
+  const message = `${opening} My experience includes ${skills.length ? list(skills.slice(0, 3)) : 'full-stack and cloud engineering'}. ${work}`;
+  return {
+    summary, message: message.length < 400 ? message : `${opening} ${work}`,
+    searchUrl: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(`${job.company} engineering hiring manager`)}`,
+  };
+}
+
 /**
  * A sentence from the posting about what the company does, turned to address
  * them: "We are building X" becomes "you are building X". Only plain, short

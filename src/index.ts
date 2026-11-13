@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { fetchAll, jobKey, type Job, type Watch, type SourceHealth } from './sources.ts';
+import { fetchAll, jobKey, type Job, type Watch, type SourceHealth, type HimalayasCache } from './sources.ts';
 import { scoreAll, type Scored } from './score.ts';
 import { buildPack, slug } from './tailor.ts';
 import { resolveDirectLinks, type BoardCache } from './direct.ts';
@@ -22,7 +22,8 @@ import { readCompanies, resolveCompanies } from './companies.ts';
 import { todaysPicks } from './picks.ts';
 import { buildReport } from './report.ts';
 import { buildDigest, notify } from './notify.ts';
-import { inCloud, assertCloudConfig, load, save, loadMarks, KEYS } from './store.ts';
+import { inCloud, assertCloudConfig, load, save, loadMarks, saveMarkSnapshots, KEYS } from './store.ts';
+import { trackerEntries } from './tracker.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const p = (...parts: string[]) => join(root, ...parts);
@@ -67,7 +68,15 @@ async function main() {
     log(`Using ${jobs.length} stored jobs (--no-fetch)`);
   } else {
     log('Fetching sources...');
-    jobs = await fetchAll(watchlist, log, health);
+    const cachePath = p('data', 'himalayas.json');
+    const cache = await load<HimalayasCache>(KEYS.himalayas, cachePath, {});
+    const previousFetch = cache.fetchedAt;
+    jobs = await fetchAll(watchlist, log, health, cache);
+    if (cache.fetchedAt && cache.fetchedAt !== previousFetch) {
+      const value = JSON.stringify(cache);
+      if (Buffer.byteLength(value, 'utf8') <= 4 * 1024 * 1024) await save(KEYS.himalayas, cachePath, value);
+      else log('  Himalayas daily cache exceeds the storage limit; using fetched jobs without caching');
+    }
     log(`  total after de-duplication: ${jobs.length}`);
     // every source failing means the network is down, not that the world has no
     // jobs: stop before an empty report replaces yesterday's good one
@@ -124,6 +133,8 @@ async function main() {
   // every list, pack and notification from now on; the report keeps a folded
   // list of them, each with an undo
   const marks = await loadMarks(p('data', 'triage.json'));
+  await saveMarkSnapshots(p('data', 'triage.json'), marks, scored);
+  const applications = trackerEntries(marks, scored);
   const marked = scored.filter((s) => marks[jobKey(s)]);
   scored = scored.filter((s) => !marks[jobKey(s)]);
   log(`Marked by you  : ${marked.length} hidden (${Object.keys(marks).length} marks in all)`);
@@ -148,7 +159,7 @@ async function main() {
 
   const reportPath = p('out', 'report.html');
   const stats = { fetched: jobs.length, newCount: newIds.size, packs, health };
-  await save(KEYS.report, reportPath, buildReport(scored, newIds, profile, stats, packText, state.seen, unwatched, marked.map((j) => ({ job: j, ...marks[jobKey(j)] }))));
+  await save(KEYS.report, reportPath, buildReport(scored, newIds, profile, stats, packText, state.seen, unwatched, applications));
 
   // forget ids not seen this run for 60 days, so the state does not only grow
   const cutoff = Date.now() - 60 * 86_400_000;

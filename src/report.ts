@@ -9,6 +9,11 @@ import { slug } from './tailor.ts';
 import { istDate, istDateTime } from './time.ts';
 import { todaysPicks } from './picks.ts';
 import { applyLink } from './forms.ts';
+import { applicationDrafts } from './answers.ts';
+import { jobVerdict } from './verdict.ts';
+import { followUpDue, jobSnapshot, STATUS_LABELS, type Mark, type SavedJob } from './tracker.js';
+
+type TrackedJob = Mark & { key?: string; job: SavedJob };
 
 const esc = (s: string) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -25,15 +30,17 @@ const ELIG_LABEL: Record<string, string> = {
   restricted: 'Restricted',
 };
 
-function card(j: Scored, isNew: boolean, packed: boolean, pack?: string, foundAt?: string): string {
+function card(j: Scored, isNew: boolean, packed: boolean, profile: any, pack?: string, foundAt?: string): string {
   const age = Math.round((Date.now() - new Date(j.postedAt).getTime()) / 86_400_000);
   // posted is a date only: several sources send midnight UTC for "today", which
   // would read as a precise 05:30 IST. Found is when this tool first saw it.
   const posted = istDate(j.postedAt);
   const found = foundAt ? istDateTime(foundAt) : '';
   const form = applyLink(j);
+  const verdict = jobVerdict(j, profile);
+  const outreach = applicationDrafts(j, profile);
   return `
-  <article class="job ${j.eligibility}" data-key="${esc(jobKey(j))}">
+  <article class="job ${j.eligibility}" data-key="${esc(jobKey(j))}" data-job="${esc(JSON.stringify(jobSnapshot(j)))}">
     <div class="top">
       <div>
         <h3>${esc(j.title)} ${isNew ? '<span class="new">new</span>' : ''}</h3>
@@ -45,6 +52,8 @@ function card(j: Scored, isNew: boolean, packed: boolean, pack?: string, foundAt
         <span class="elig ${j.eligibility}">${ELIG_LABEL[j.eligibility]}</span>
       </div>
     </div>
+    <p class="verdict"><strong>${verdict.label}</strong> &middot; ${esc(verdict.reason)}</p>
+    <p class="pay ${verdict.pay}">${esc(verdict.payText)}</p>
     ${j.salary ? `<p class="salary">${esc(j.salary)}</p>` : ''}
     ${j.matched.length ? `<p class="kw">${j.matched.slice(0, 12).map((m) => `<span>${esc(m)}</span>`).join('')}</p>` : ''}
     ${j.gaps.length ? `<p class="gaps">gaps: ${j.gaps.slice(0, 6).map(esc).join(', ')}</p>` : ''}
@@ -53,6 +62,7 @@ function card(j: Scored, isNew: boolean, packed: boolean, pack?: string, foundAt
       ${form ? `<a class="btn" href="${safeUrl(form)}" target="_blank" rel="noopener">Application form</a>` : ''}
       <a class="btn${form ? ' ghost' : ''}" href="${safeUrl(j.directUrl ?? j.url)}" target="_blank" rel="noopener">${j.directUrl ? 'Company posting' : 'Open posting'}</a>
       ${j.directUrl ? `<a class="btn ghost" href="${safeUrl(j.url)}" target="_blank" rel="noopener">Listing</a>` : ''}
+      <a class="btn ghost" href="${safeUrl(outreach.searchUrl)}" target="_blank" rel="noopener">Find hiring manager</a>
       ${packed && !pack ? `<a class="btn ghost" href="../drafts/${esc(slug(j))}.md">Prep pack</a>` : ''}
       <span class="marks">
         <button type="button" class="mark" data-status="applied">Applied</button>
@@ -66,12 +76,28 @@ function card(j: Scored, isNew: boolean, packed: boolean, pack?: string, foundAt
 const byNewest = (a: Scored, b: Scored) =>
   new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime();
 
+function trackerRow(entry: TrackedJob): string {
+  const key = entry.key ?? jobKey(entry.job);
+  const { job, ...mark } = entry;
+  const url = safeUrl(job.url);
+  const title = url ? `<a href="${url}" target="_blank" rel="noopener">${esc(job.title)}</a>` : esc(job.title);
+  const applied = entry.status === 'dismissed' ? `Hidden ${istDateTime(entry.at)}` : `Applied ${istDateTime(entry.appliedAt ?? entry.at)}`;
+  const progress = entry.status !== 'dismissed' ? ['replied', 'interview', 'rejected'].map((status) =>
+    `<button type="button" class="mark" data-status="${status}"${status === entry.status ? ' disabled' : ''}>${STATUS_LABELS[status]}</button>`).join('') : '';
+  return `<li data-key="${esc(key)}" data-job="${esc(JSON.stringify(job))}" data-mark="${esc(JSON.stringify(mark))}">
+    ${title}<span>${esc(job.company)}${job.source ? ` &middot; ${esc(job.source)}` : ''}</span>
+    <p class="times">${esc(STATUS_LABELS[entry.status])} &middot; ${esc(applied)}${entry.followedUpAt ? ` &middot; Followed up ${esc(istDateTime(entry.followedUpAt))}` : ''}</p>
+    <div class="tracker-actions">${followUpDue(entry) ? '<button type="button" class="mark" data-status="followed-up">Followed up</button>' : ''}${progress}
+      <button type="button" class="mark" data-status="undo">Undo</button>
+    </div></li>`;
+}
+
 export function buildReport(
   jobs: Scored[], newIds: Set<string>, profile: any, stats: any,
   packs: Map<string, string> = new Map(),
   seen: Record<string, string> = {},
   unwatched: Unwatched[] = [],
-  marked: Array<{ job: Scored; status: string; at: string }> = [],
+  marked: TrackedJob[] = [],
 ): string {
   // jobs based in India get their own tab, with a lower bar: an office or hybrid
   // role in India is open to him in a way most "remote" roles are not
@@ -98,14 +124,18 @@ export function buildReport(
   };
   const section = (id: string, title: string, note: string, list: Scored[], open = true) => fold(id, title, list.length, open, `
       <p class="note">${note}</p>
-      ${list.length ? list.map((j) => card(j, newIds.has(j.id), j.score >= profile.thresholds.pack, packs.get(j.id), seen[j.id])).join('') : '<p class="empty">Nothing today.</p>'}`);
+      ${list.length ? list.map((j) => card(j, newIds.has(j.id), j.score >= profile.thresholds.pack, profile, packs.get(j.id), seen[j.id])).join('') : '<p class="empty">Nothing today.</p>'}`);
 
   // the morning read is the picks; every full list is folded under them and
   // stays there for the days with time to spare
   const picks = todaysPicks(jobs, seen, profile);
+  const due = marked.filter((mark) => followUpDue(mark));
 
   // built in page order, so the tab bar can list them afterwards
   const body = [
+    fold('followup', 'Follow up', due.length, due.length > 0, `
+      <p class="note">Applied at least seven days ago and awaiting a reply. After sending one follow-up, mark Followed up.</p>
+      <ul class="hand" id="followup-list">${due.map(trackerRow).join('')}</ul>`),
     section('picks', 'Today\'s top picks', 'Found since yesterday, best first, at most two per company. This is the list to act on; everything below is folded.', picks.world),
     section('indiapicks', 'India top picks', 'The same, for roles based in India.', picks.india),
     section('strong', 'All strong matches', 'Every strong match still open, newest first. Check the role is still open before writing anything.', strong, false),
@@ -113,13 +143,9 @@ export function buildReport(
     section('india', 'All based in India', 'Roles located in India, remote, hybrid or in an office: no visa or time-zone question. The location says whether it means moving.', india, false),
     section('geo', 'Good role, wrong geography', 'Scored down because the posting reads as country-restricted. Occasionally worth an email asking whether they hire from India.', restricted, false),
   ];
-  // what he has marked, newest first, so a wrong tap can be undone from here
-  if (marked.length) body.push(fold('marked', 'Applied &amp; hidden', marked.length, false, `
-      <p class="note">Jobs you marked. They stay out of every list and notification; Undo brings one back from the next run.</p>
-      <ul class="hand">${[...marked].sort((a, b) => b.at.localeCompare(a.at)).map((m) => `<li data-key="${esc(jobKey(m.job))}">
-        <a href="${safeUrl(m.job.directUrl ?? m.job.url)}" target="_blank" rel="noopener">${esc(m.job.title)}</a>
-        <span>${esc(m.job.company)} &middot; ${m.status === 'applied' ? 'applied' : 'not interested'} ${esc(istDate(m.at))}</span>
-        <button type="button" class="mark" data-status="undo">Undo</button></li>`).join('')}</ul>`));
+  body.push(fold('marked', 'Applied &amp; hidden', marked.length, false, `
+      <p class="note">Application history, including closed postings. Update a response here, or use Undo to restore a job.</p>
+      <ul class="hand" id="marked-list">${marked.map(trackerRow).join('')}</ul>`));
   if (unwatched.length) body.push(fold('hand', 'Check by hand', unwatched.length, false, `
       <p class="note">Companies in companies.json whose jobs cannot be fetched. Worth a look at their own careers page now and then.</p>
       <ul class="hand">${unwatched.map((u) => `<li>${safeUrl(u.careers) ? `<a href="${safeUrl(u.careers)}" target="_blank" rel="noopener">${esc(u.name)}</a>` : esc(u.name)} <span>${esc(u.why)}</span></li>`).join('')}</ul>`));
@@ -129,9 +155,11 @@ export function buildReport(
   // a job site that returns nothing has usually changed its page or its API,
   // and the run carries on without it; say so where it will be seen. A company
   // board with no openings is normal, so boards count only when they fail.
-  const down = ((stats.health ?? []) as SourceHealth[]).filter((h) => h.error || (!h.board && h.count === 0));
+  const down = ((stats.health ?? []) as SourceHealth[]).filter((h) => h.error || h.warning || (!h.board && h.count === 0));
   const warn = down.length
-    ? `<p class="warn">Nothing from ${down.map((h) => `${esc(h.name)} (${h.error ? `failed: ${esc(h.error)}` : '0 jobs'})`).join(', ')} today. If that lasts more than a day, the site has probably changed and its reader needs fixing.</p>`
+    ? `<p class="warn">${down.map((h) => h.warning ? `${esc(h.name)} returned ${h.count} jobs. ${esc(h.warning)}`
+      : h.error ? `${esc(h.name)} could not be read (${esc(h.error)}).`
+      : `${esc(h.name)} returned no jobs.`).join(' ')} Failed or incomplete sources will be checked on a later run.</p>`
     : '';
 
   return `<!doctype html>
@@ -189,6 +217,10 @@ export function buildReport(
   .kw span{font-family:var(--mono);font-size:10.5px;padding:2px 8px;border:1px solid #C9D8D3;color:var(--soft);background:#fff}
   .gaps{margin:8px 0 0;font-family:var(--mono);font-size:11.5px;color:var(--warn)}
   .why{margin:8px 0 0;font-size:12.5px;color:var(--soft)}
+  .verdict{margin:10px 0 0;font-size:13px;color:var(--rail)}
+  .pay{margin:3px 0 0;font-size:12px;color:var(--soft)}
+  .pay.strong{color:#1F7A60}.pay.weak{color:var(--warn)}
+  .tracker-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
   .actions{margin:12px 0 0;display:flex;gap:8px}
   .btn{font-family:var(--mono);font-size:12px;text-decoration:none;padding:7px 12px;background:var(--rail);color:#E4F0EC}
   .btn.ghost{background:transparent;color:var(--rail);border:1px solid var(--line)}
@@ -240,6 +272,105 @@ export function buildReport(
     var key = new URLSearchParams(location.search).get('k');
     var toast = document.getElementById('toast');
     var timer;
+    var marks = new Map();
+    var snapshots = new Map();
+    var pending = new Set();
+    var ready = !key;
+    var labels = ${JSON.stringify(STATUS_LABELS)};
+    var isDue = ${followUpDue.toString()};
+    var dateFormat = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata',
+      day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    document.querySelectorAll('[data-job]').forEach(function (el) {
+      var k = el.getAttribute('data-key');
+      try { snapshots.set(k, JSON.parse(el.getAttribute('data-job'))); } catch (_) {}
+      if (el.hasAttribute('data-mark')) {
+        try { marks.set(k, JSON.parse(el.getAttribute('data-mark'))); } catch (_) {}
+      }
+    });
+    function time(value) {
+      var d = new Date(value);
+      return Number.isNaN(d.getTime()) ? 'Unknown date' : dateFormat.format(d) + ' IST';
+    }
+    function webLink(url) {
+      try { return ['http:', 'https:'].includes(new URL(url).protocol); }
+      catch (_) { return false; }
+    }
+    function details(k, mark) {
+      var split = k.indexOf('|');
+      return mark.job || snapshots.get(k) || {
+        company: split < 0 ? k : k.slice(0, split), title: split < 0 ? 'Role details unavailable' : k.slice(split + 1), url: '', source: ''
+      };
+    }
+    function row(k, mark) {
+      var job = details(k, mark);
+      var li = document.createElement('li');
+      li.setAttribute('data-key', k);
+      li.setAttribute('data-job', JSON.stringify(job));
+      var title = document.createElement(webLink(job.url) ? 'a' : 'strong');
+      title.textContent = job.title;
+      if (title.tagName === 'A') { title.href = job.url; title.target = '_blank'; title.rel = 'noopener'; }
+      li.appendChild(title);
+      var company = document.createElement('span');
+      company.textContent = job.company + (job.source ? ' / ' + job.source : '');
+      li.appendChild(company);
+      var dates = document.createElement('p');
+      dates.className = 'times';
+      dates.textContent = labels[mark.status] + ' / ' + (mark.status === 'dismissed' ? 'Hidden ' + time(mark.at)
+        : 'Applied ' + time(mark.appliedAt || mark.at))
+        + (mark.followedUpAt ? ' / Followed up ' + time(mark.followedUpAt) : '')
+        + (mark.updatedAt && mark.updatedAt !== (mark.appliedAt || mark.at) ? ' / Updated ' + time(mark.updatedAt) : '');
+      li.appendChild(dates);
+      var actions = document.createElement('div');
+      actions.className = 'tracker-actions';
+      var available = [];
+      if (isDue(mark)) available.push(['followed-up', 'Followed up']);
+      if (mark.status !== 'dismissed') available.push(['replied', 'Replied'], ['interview', 'Interview'], ['rejected', 'Rejected']);
+      available.push(['undo', 'Undo']);
+      available.forEach(function (pair) {
+        var button = document.createElement('button');
+        button.type = 'button'; button.className = 'mark'; button.textContent = pair[1];
+        button.setAttribute('data-status', pair[0]);
+        button.setAttribute('data-current', String(pair[0] === mark.status));
+        button.disabled = pending.has(k) || pair[0] === mark.status;
+        actions.appendChild(button);
+      });
+      li.appendChild(actions);
+      return li;
+    }
+    function count(id, value) {
+      document.querySelector('#' + id + ' .count').textContent = value;
+      var tab = document.querySelector('.tabs a[href="#' + id + '"] b');
+      if (tab) tab.textContent = value;
+    }
+    function renderTracker() {
+      var history = document.getElementById('marked-list');
+      var followup = document.getElementById('followup-list');
+      history.replaceChildren(); followup.replaceChildren();
+      Array.from(marks.entries()).sort(function (a, b) {
+        return String(b[1].updatedAt || b[1].at).localeCompare(String(a[1].updatedAt || a[1].at));
+      }).forEach(function (entry) {
+        history.appendChild(row(entry[0], entry[1]));
+        if (isDue(entry[1])) followup.appendChild(row(entry[0], entry[1]));
+      });
+      count('marked', marks.size); count('followup', followup.children.length);
+      document.querySelectorAll('article[data-key]').forEach(function (a) {
+        a.classList.toggle('gone', marks.has(a.getAttribute('data-key')));
+      });
+      document.querySelectorAll('.sec').forEach(function (section) {
+        var cards = section.querySelectorAll('article.job');
+        if (cards.length) count(section.id, section.querySelectorAll('article.job:not(.gone)').length);
+      });
+    }
+    function refreshMarks() {
+      return fetch('/api/triage', { headers: { authorization: 'Bearer ' + key } })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (data) {
+          marks = new Map(Object.entries(data.result || {}).filter(function (entry) {
+            return entry[1] && Object.hasOwn(labels, entry[1].status);
+          }));
+          renderTracker();
+        });
+    }
     function say(text, undoKey) {
       toast.textContent = text + ' ';
       if (undoKey) {
@@ -252,9 +383,12 @@ export function buildReport(
       clearTimeout(timer);
       timer = setTimeout(function () { toast.className = ''; }, 6000);
     }
-    function copies(k) {
-      return Array.prototype.filter.call(document.querySelectorAll('article[data-key]'), function (a) {
-        return a.getAttribute('data-key') === k;
+    function busy(k, saving) {
+      document.querySelectorAll('[data-key]').forEach(function (el) {
+        if (el.getAttribute('data-key') !== k) return;
+        el.querySelectorAll('button[data-status]').forEach(function (b) {
+          b.disabled = saving || b.getAttribute('data-current') === 'true';
+        });
       });
     }
     document.addEventListener('click', function (e) {
@@ -265,25 +399,43 @@ export function buildReport(
       var k = b.getAttribute('data-undo-key') || (holder && holder.getAttribute('data-key'));
       if (!k) return;
       if (!key) { say('Marking works on the hosted report, not a local copy.'); return; }
-      b.disabled = true;
+      if (!ready) { say('Loading your application tracker.'); return; }
+      if (pending.has(k)) return;
+      pending.add(k); busy(k, true);
+      var job = details(k, marks.get(k) || {});
       fetch('/api/triage', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + key, 'content-type': 'text/plain' },
-        body: JSON.stringify({ key: k, status: status })
+        body: JSON.stringify({ key: k, status: status, job: job })
       }).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.ok) return r.json().then(function (data) {
+          var error = new Error(data.error || 'HTTP ' + r.status);
+          error.conflict = r.status === 409;
+          throw error;
+        });
+        return r.json();
+      }).then(function (data) {
+        if (data.mark) marks.set(k, data.mark);
+        else marks.delete(k);
+        renderTracker();
         if (status === 'undo') {
-          copies(k).forEach(function (a) { a.classList.remove('gone'); });
-          if (holder && holder.tagName === 'LI') { holder.classList.add('restored'); b.remove(); }
           say('Restored.');
-        } else {
-          copies(k).forEach(function (a) { a.classList.add('gone'); });
+        } else if (status === 'applied' || status === 'dismissed') {
           say(status === 'applied' ? 'Marked applied.' : 'Hidden.', k);
-        }
+        } else say(status === 'followed-up' ? 'Follow-up recorded.' : 'Saved ' + labels[status].toLowerCase() + '.');
       }).catch(function (err) {
         say('Could not save (' + err.message + '). Try again.');
-      }).then(function () { b.disabled = false; });
+        if (err.conflict) return refreshMarks().catch(function () {});
+      }).then(function () { pending.delete(k); busy(k, false); });
     });
+    // The stored report can predate a tap. Refresh marks whenever it is opened
+    // so application progress appears immediately, including on another device.
+    if (key) refreshMarks()
+      .then(function () {
+        if (document.getElementById('followup-list').children.length) document.getElementById('followup').open = true;
+      })
+      .catch(function () { say('Could not refresh application history. Reload to try again.'); })
+      .then(function () { ready = true; });
   })();
 </script>
 <footer>

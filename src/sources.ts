@@ -3,6 +3,7 @@
  * Each adapter returns a plain Job[]; failures are isolated so one dead
  * source never stops a run.
  */
+import { jobKey } from './tracker.js';
 
 export type Job = {
   id: string;
@@ -18,6 +19,7 @@ export type Job = {
   directUrl?: string;    // the company's own posting, when we can find it
   formBlock?: string;    // a question on its application form that rules him out
   formQuestions?: string[]; // every question its application form asks, when it could be read
+  expiresAt?: string;    // lets a daily source cache remove expired listings
 };
 
 const UA = 'jobscout/1.0 (personal job search; contact vishal1785@gmail.com)';
@@ -99,18 +101,62 @@ async function remotive(): Promise<Job[]> {
 // someone in India (worldwide ones and those that list India), so a few
 // engineering searches, newest first, reach weeks back instead of hours.
 const HIMALAYAS_QUERIES = ['software engineer', 'developer', 'full stack', 'frontend', 'backend', 'react', 'tech lead', 'ai engineer'];
-async function himalayas(): Promise<Job[]> {
-  const rows = new Map<string, any>();
-  for (const q of HIMALAYAS_QUERIES) {
-    for (let page = 1; page <= 4; page++) {
-      const data = await getJson(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=India&sort=recent&page=${page}`);
-      const batch = data.jobs ?? [];
-      for (const j of batch) rows.set(j.guid ?? j.applicationLink, j);
-      await new Promise((r) => setTimeout(r, 250));
-      if (batch.length < 20) break;
+export type HimalayasCache = { fetchedAt?: string; jobs?: Job[] };
+
+export async function himalayas(options: {
+  cache?: HimalayasCache; apiKey?: string; onWarning?: (message: string) => void;
+  request?: typeof fetch; sleep?: (ms: number) => Promise<void>; now?: () => number;
+} = {}): Promise<Job[]> {
+  const cache = options.cache ?? {};
+  const now = options.now ?? Date.now;
+  const fresh = (jobs: Job[]) => jobs.filter((job) => !job.expiresAt || Date.parse(job.expiresAt) > now());
+  const age = now() - Date.parse(cache.fetchedAt ?? '');
+  if (age >= 0 && age < 86_400_000 && Array.isArray(cache.jobs)) return fresh(cache.jobs);
+
+  const request = options.request ?? fetch;
+  const pause = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const apiKey = options.apiKey ?? process.env.HIMALAYAS_API_KEY;
+  const headers = { 'user-agent': UA, accept: 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) };
+  let retries = 2; // Shared across the walk, keeping it inside the Actions time limit.
+  let pages = 0;
+  async function readPage(url: string): Promise<any> {
+    if (pages++) await pause(1500);
+    for (;;) {
+      const response = await request(url, { headers, signal: AbortSignal.timeout(20_000) });
+      if (response.status !== 429) {
+        if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+        const data = await response.json();
+        if (!Array.isArray(data.jobs)) throw new Error('invalid jobs response');
+        return data;
+      }
+      const header = response.headers.get('retry-after');
+      const seconds = header?.trim() ? Number(header) : NaN;
+      const until = Date.parse(header ?? '');
+      const delay = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000
+        : Number.isFinite(until) ? Math.max(0, until - now()) : 60_000;
+      // A longer cooldown belongs to a later run. Never retry before the
+      // server's requested time or keep the whole scout waiting indefinitely.
+      if (!retries || delay > 60_000) throw new Error('429 Too Many Requests; rate limited, retry on a later run');
+      retries--;
+      await pause(delay);
     }
   }
-  return [...rows.values()].map((j: any) => ({
+  const rows = new Map<string, any>();
+  let complete = true;
+  try {
+    for (const q of HIMALAYAS_QUERIES) {
+      for (let page = 1; page <= 4; page++) {
+        const data = await readPage(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=India&sort=recent&page=${page}`);
+        for (const job of data.jobs) rows.set(job.guid ?? job.applicationLink, job);
+        if (data.jobs.length < 20) break;
+      }
+    }
+  } catch (err: any) {
+    if (!rows.size) throw err;
+    complete = false;
+    options.onWarning?.(`${err.message}. Showing the pages fetched before the interruption.`);
+  }
+  const jobs: Job[] = [...rows.values()].map((j: any) => ({
     id: `himalayas:${j.guid ?? j.id ?? j.applicationLink}`,
     source: 'Himalayas',
     company: j.companyName ?? 'Unknown',
@@ -119,10 +165,14 @@ async function himalayas(): Promise<Job[]> {
     url: j.applicationLink ?? j.url ?? '',
     directUrl: typeof j.applicationLink === 'string' && !/himalayas\.app/i.test(j.applicationLink) ? j.applicationLink : undefined,
     postedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : new Date().toISOString(),
+    expiresAt: j.expiryDate ? new Date(j.expiryDate * 1000).toISOString() : undefined,
     description: stripHtml(j.description ?? j.excerpt ?? ''),
     tags: j.categories ?? [],
-    salary: j.minSalary ? `${j.minSalary}-${j.maxSalary} ${j.salaryCurrency ?? ''}`.trim() : undefined,
+    salary: j.minSalary ? `${j.minSalary}-${j.maxSalary} ${j.currency ?? j.salaryCurrency ?? ''} ${j.salaryPeriod ?? 'annual'}`.trim() : undefined,
   }));
+  const open = fresh(jobs);
+  if (complete) { cache.fetchedAt = new Date(now()).toISOString(); cache.jobs = open; }
+  return open;
 }
 
 /* ------------------------------------------------------- We Work Remotely */
@@ -360,8 +410,7 @@ export const isBoard = (source: string) => /^(Ashby|Greenhouse|Lever|SmartRecrui
  * what de-duplication keys on, and what "applied" / "not interested" marks
  * key on, so a role marked on one site stays hidden when another lists it.
  */
-export const jobKey = (j: { company: string; title: string }) =>
-  `${j.company}|${j.title}`.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 240);
+export { jobKey } from './tracker.js';
 
 async function ashby(w: Watch): Promise<Job[]> {
   const data = await getJson(`https://api.ashbyhq.com/posting-api/job-board/${w.token}?includeCompensation=true`);
@@ -467,13 +516,14 @@ export async function fetchBoard(w: Watch): Promise<Job[]> {
 }
 
 /** How each source did on a run, so a scraper that quietly breaks shows up in the report. */
-export type SourceHealth = { name: string; count: number; error?: string; board: boolean };
+export type SourceHealth = { name: string; count: number; error?: string; warning?: string; board: boolean };
 
-export async function fetchAll(watchlist: Watch[], log = console.log, health: SourceHealth[] = []): Promise<Job[]> {
+export async function fetchAll(watchlist: Watch[], log = console.log, health: SourceHealth[] = [], himalayasCache: HimalayasCache = {}): Promise<Job[]> {
+  let himalayasWarning: string | undefined;
   const tasks: Array<[string, () => Promise<Job[]>]> = [
     ['RemoteOK', remoteok],
     ['Remotive', remotive],
-    ['Himalayas', himalayas],
+    ['Himalayas', () => himalayas({ cache: himalayasCache, onWarning: (message) => { himalayasWarning = message; } })],
     ['WeWorkRemotely', weworkremotely],
     ['Jobicy', jobicy],
     ['WorkingNomads', workingnomads],
@@ -492,7 +542,7 @@ export async function fetchAll(watchlist: Watch[], log = console.log, health: So
       const jobs = await run();
       if (!(quiet && board)) log(`  ${name}: ${jobs.length}`);
       all.push(...jobs);
-      health.push({ name, count: jobs.length, board });
+      health.push({ name, count: jobs.length, board, ...(name === 'Himalayas' && himalayasWarning ? { warning: himalayasWarning } : {}) });
     } catch (err: any) {
       if (!(quiet && board)) log(`  ${name}: FAILED (${err.message})`);
       health.push({ name, count: 0, error: String(err.message).slice(0, 80), board });

@@ -9,7 +9,7 @@
  */
 import { hasWord, type Scored } from './score.ts';
 import { istDate, istDateTime } from './time.ts';
-import { draft, draftAnswers, whyOpening, gapLine } from './answers.ts';
+import { draft, draftAnswers, whyOpening, gapLine, applicationDrafts, PORTFOLIO_URL } from './answers.ts';
 import { applyLink } from './forms.ts';
 
 export function buildPack(job: Scored, profile: any): string {
@@ -43,6 +43,7 @@ export function buildPack(job: Scored, profile: any): string {
   const why = whyOpening(job, profile);
   const proof = draft('proud', job, profile);
   const gap = gapLine(job);
+  const outreach = applicationDrafts(job, profile);
 
   return `# ${job.company} - ${job.title}
 
@@ -58,6 +59,14 @@ export function buildPack(job: Scored, profile: any): string {
 
 ## Why you fit
 ${job.matched.length ? job.matched.map((m) => `- ${m}`).join('\n') : '- (no strong keyword overlap - check the posting before spending time)'}
+
+## CV summary
+${outreach.summary}
+
+## Hiring-manager message
+${outreach.message}
+
+[Find the hiring manager on LinkedIn](${outreach.searchUrl})
 
 ## Lead with
 ${projects.map((p) => `- **${p.key}** ${p.hits.length ? `(matches: ${p.hits.join(', ')})` : ''}\n  ${p.lead}`).join('\n')}
@@ -96,7 +105,7 @@ Vishal Bhardwaj
 - [ ] Checked the role is still open on their own careers page
 - [ ] Checked whether they hire from India (eligibility above is a guess from the text)
 - [ ] Resume PDF attached, resume.txt used for any paste-as-text field
-- [ ] Portfolio field: https://get-unmarked.vercel.app/join/SCOUT-7PWPC
+- [ ] Portfolio field: ${PORTFOLIO_URL}
 - [ ] Logged in cover-letter.md
 `;
 }

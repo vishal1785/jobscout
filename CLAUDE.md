@@ -45,7 +45,9 @@ work runs on Actions rather than in a Vercel function.
 | `src/notify.ts` | ntfy only. Digest sanitiser `safeField` - see Security |
 | `src/store.ts` | Local mode: files in data/, out/. Cloud mode (`CI` set): `/api/store` with `Authorization: Bearer PUBLISH_KEY`. `assertCloudConfig` fails fast naming a missing secret |
 | `api/report.js`, `api/store.js`, `api/kick.js` | The Vercel functions (plain JS, ESM) |
-| `api/triage.js` | "Applied" / "Not interested" marks from the report page's buttons: POST with REPORT_KEY sets or undoes one mark (HSET/HDEL on the `jobscout:triage` hash, atomic per tap); GET with PUBLISH_KEY returns them all. Keyed by `jobKey` (company\|title, lowercased) so a role marked on one site stays hidden when another lists it. The run (`loadMarks` in store.ts) drops marked jobs from picks, lists, packs and the digest; the report lists them in a folded "Applied & hidden" section with Undo. Locally marks come from `data/triage.json` |
+| `api/triage.js` | Report-key POST saves Applied, Not interested, Followed up, Replied, Interview, Rejected or Undo. GET accepts REPORT_KEY or PUBLISH_KEY. PUBLISH_KEY POST with `enrich` only fills missing posting details. Updates compare the previous hash value and write atomically with Lua, retrying concurrent changes. The run excludes every marked job using company\|title. Local marks live in `data/triage.json` |
+| `src/tracker.js` | Shared application history and transitions. Saves posting snapshots, original application date and first follow-up date. `trackerEntries` includes closed postings and recovers older company/title marks. `saveMarkSnapshots` fills older live postings through the endpoint. `followUpDue` requires seven days, awaiting a reply, and no previous follow-up. The page refreshes marks on open and updates progress immediately |
+| `src/verdict.ts` | APPLY/MAYBE/SKIP from fit and eligibility, plus annual USD pay against `pay.targetUSD`. Pay uses the upper figure, and uncertain currency or periods stay unclear. Prep packs also include a CV summary and a hiring-manager message under 400 characters from `applicationDrafts` in answers.ts |
 | `profile.json` | All tuning: titles, skill weights, gaps, eligibility phrases, projects, thresholds. The owner edits this |
 | `companies.json` | The owner's list of companies to watch (public; the owner chose that). On 2026-10-27 it gained 108 boards from the Work Wanderers "221 fully-remote companies" PDF (the owner chose public despite its no-redistribution notice): each careers page was scanned for its ATS link, else the name probed, and name-probed boards were checked for identity - "Remote" (General Assembly), "Crisp" (a Dutch grocer) and "Ghost" (AI hardware) were wrong and dropped; "Plane" is plane.so. ~92 had no readable board and 8 use Workable/Breezy, which jobscout cannot read yet. Name only -> board looked up each run; `board: "ats:token"` pins it; `careers` -> "Check by hand" in the report. Replaced watchlist.json. Discovered boards still live in Redis (`jobscout:watchlist`) |
 | `src/companies.ts` | Resolves companies.json to boards. `node src/companies.ts` prints each entry's board, job count and two sample titles, to catch a slug that belongs to another company ("wise" on Greenhouse is not Wise) |
@@ -53,7 +55,8 @@ work runs on Actions rather than in a Vercel function.
 | `test/fake-vercel.mjs` | Local stand-in for Vercel + Upstash; see Testing |
 
 Store keys: `jobscout:state` (seen ids), `jobscout:report`, `jobscout:watchlist`,
-`jobscout:board-cache`, and the `jobscout:triage` hash (written only by api/triage.js; it is a
+`jobscout:board-cache`, `jobscout:himalayas-cache` (a successful read reused for 24 hours),
+and the `jobscout:triage` hash (written only by api/triage.js; it is a
 hash, so /api/store's GET cannot read it). `/api/store` only accepts keys matching `^jobscout:[a-z-]{1,40}$`.
 
 ## Secrets (names only - never commit values)
@@ -62,7 +65,7 @@ hash, so /api/store's GET cannot read it). `/api/store` only accepts keys matchi
   `REPORT_KEY` (read the report), `PUBLISH_KEY` (write), `CRON_SECRET`, `GH_DISPATCH_TOKEN`
   (fine-grained PAT: this repo, Actions read/write)
 - GitHub Actions secrets: `JOBSCOUT_SITE`, `PUBLISH_KEY` (same value as Vercel), `NTFY_TOPIC`,
-  `JOBSCOUT_REPORT_URL`
+  `JOBSCOUT_REPORT_URL`, optional `HIMALAYAS_API_KEY` (free developer key, separate allowance)
 - Two keys on purpose: REPORT_KEY travels in notification URLs and browser history; whoever can
   read the report must not be able to overwrite it. Since 2026-10-27 REPORT_KEY can write one
   thing, the triage marks (the page's buttons need it, and anything the page can do its URL
@@ -123,6 +126,13 @@ Public run history (repo is public): `https://api.github.com/repos/vishal1785/jo
 Full logs need a signed-in user; the jobs endpoint shows which step failed.
 
 ## Open items
+
+- Himalayas 429 handling (2026-11-13): anonymous API traffic shares a public allowance.
+  The previous 32-request walk paused only 250 ms and discarded all pages on one 429.
+  Requests now pause 1.5 seconds, honor Retry-After (seconds or HTTP date), and retry at most
+  twice per walk. Cooldowns above 60 seconds defer to a later run. Partial results survive
+  and carry a report warning. Complete reads populate the private 24-hour cache, filtering
+  expired jobs on reuse. `test/himalayas.test.mjs` covers the limits without live requests.
 
 - The Vercel cron works: its first dispatch ran 2026-10-15 02:05 UTC (07:35 IST) and
   succeeded. GitHub's backup schedule fired 5h late again that day.

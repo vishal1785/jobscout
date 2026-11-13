@@ -35,12 +35,13 @@ To run it now instead of waiting: Actions tab -> **scout** -> **Run workflow**.
 1. **Collects** from RemoteOK, Remotive, Himalayas, We Work Remotely, Jobicy, Working Nomads,
    Real Work From Anywhere and Hacker News' monthly "Who is hiring?" thread, plus the company boards listed in `companies.json` (Ashby,
    Greenhouse, Lever and SmartRecruiters). All public
-   endpoints, no logins. A dead source is skipped, and the report says so at the top: a job
-   site returning nothing usually means it changed its page and its reader needs fixing. Any
+   endpoints, no logins. Source failures and partial results appear at the top of the report. Any
    board over 150 postings is capped at its newest 150 so one staffing agency cannot drown the
    rest. Himalayas is searched for engineering roles open to India rather than read as a
    feed, since its feed's newest 200 cover about a day; Remotive's free API gives only its
-   newest 15.
+   newest 15. Himalayas requests are paced at 1.5 seconds and honor `Retry-After` on a 429,
+   with two retries for the entire read. Completed pages survive a later failure. Successful
+   reads are cached in Redis for 24 hours, with expired jobs removed, so backup runs reuse them.
 2. **De-duplicates** on company plus title, preferring the company's own board over an
    aggregator's copy.
 3. **Judges eligibility**, the thing that matters most from India. Most "remote" jobs are
@@ -116,10 +117,21 @@ The file is public, like the rest of the repo.
 
 ## The report
 
+Each job shows an **APPLY**, **MAYBE** or **SKIP** verdict and an annual USD pay assessment
+against `pay.targetUSD`. Ambiguous currency or hourly/monthly pay leave annual USD pay unclear. Pay ranges use
+their upper figure. Prep packs include a three-to-four-line CV summary and a hiring-manager
+message under 400 characters. **Find hiring manager** opens LinkedIn's people search.
+
 Every job has **Applied** and **Not interested** buttons. A tap hides it at once and saves the
 mark, so it never appears again: not in the picks, the lists, the prep packs or the morning
 notification, and not when another job site lists the same role (marks match on company and
-title). Marked jobs sit in a folded **Applied & hidden** section with an Undo. The buttons
+title). Marks save the company, title, source and link, so **Applied & hidden** keeps the
+record after a posting closes. Older marks are filled in when their posting is fetched again.
+Older closed postings retain the company and title from the saved key.
+
+**Follow up** shows applications awaiting a reply for seven days. After sending one follow-up,
+use **Followed up** to clear the reminder. **Replied**, **Interview** and **Rejected** update the
+application's progress. **Undo** restores the listing. Dates use IST. The buttons
 work on the hosted report; the report link's key may add or remove marks and nothing else.
 
 A tab bar at the top jumps to each section. Sections fold open and shut; the
@@ -142,9 +154,12 @@ only a day) and when this tool first found it (date and time).
 | GitHub - Actions secrets | `PUBLISH_KEY` | The same value as on Vercel - the handshake between the two |
 | GitHub - Actions secrets | `NTFY_TOPIC` | Your ntfy topic |
 | GitHub - Actions secrets | `JOBSCOUT_REPORT_URL` | `https://jobscout-alpha.vercel.app/r?k=<REPORT_KEY>` |
+| GitHub - Actions secrets | `HIMALAYAS_API_KEY` | Optional free key from Himalayas for a separate, higher request allowance |
 
 Redeploy on Vercel after changing its env vars; they only apply to new deployments. A run
-with a GitHub secret missing fails straight away and names it.
+with a required GitHub secret missing fails straight away and names it. Create an optional
+Himalayas key at [its developer signup](https://himalayas.app/signup/developer), then save it
+as `HIMALAYAS_API_KEY` in GitHub Actions secrets.
 
 **ntfy**: subscribe to your topic in the app. Anyone who knows an ntfy.sh topic can read it,
 so make it random - it is effectively a password.

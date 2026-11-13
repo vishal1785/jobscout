@@ -28,12 +28,23 @@ createServer(async (req, res) => {
   if (!verb && req.method === 'POST') {
     const parts = [];
     for await (const c of req) parts.push(Buffer.from(c));
-    const [cmd, name, field, value] = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    const command = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    const [cmd, name, field, value] = command;
+    if (cmd === 'EVAL') {
+      const [, , , hash, entry, previous, next] = command;
+      const h = hashes.get(hash) ?? new Map();
+      hashes.set(hash, h);
+      if ((h.get(entry) ?? '') !== previous) return res.end(JSON.stringify({ result: 0 }));
+      if (next) h.set(entry, next);
+      else h.delete(entry);
+      return res.end(JSON.stringify({ result: 1 }));
+    }
     const h = hashes.get(name) ?? new Map();
     hashes.set(name, h);
     if (cmd === 'HSET') { h.set(field, value); return res.end(JSON.stringify({ result: 1 })); }
     if (cmd === 'HDEL') return res.end(JSON.stringify({ result: h.delete(field) ? 1 : 0 }));
     if (cmd === 'HGETALL') return res.end(JSON.stringify({ result: [...h].flat() }));
+    if (cmd === 'HGET') return res.end(JSON.stringify({ result: h.get(field) ?? null }));
     res.statusCode = 400;
     return res.end(JSON.stringify({ error: `unsupported ${cmd}` }));
   }
