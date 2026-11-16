@@ -31,12 +31,30 @@ test('a 429 retries the same page after Retry-After and sends the optional key',
 });
 
 test('the daily cache avoids all network calls and filters expired jobs', async () => {
-  const cache = { fetchedAt: new Date(now - 3600_000).toISOString(), jobs: [
+  const cache = { scope: 'engineering-and-sidework-v1', fetchedAt: new Date(now - 3600_000).toISOString(), jobs: [
     { id: 'open', expiresAt: new Date(now + 3600_000).toISOString() },
     { id: 'expired', expiresAt: new Date(now - 1).toISOString() },
   ] };
   const jobs = await himalayas({ cache, now: () => now, request: async () => { throw new Error('cache must avoid requests'); } });
   assert.deepEqual(jobs.map(j => j.id), ['open']);
+});
+
+test('dedicated part-time and contract searches retain employment type and reuse only the expanded cache', async () => {
+  const urls = [];
+  const cache = { fetchedAt: new Date(now - 1000).toISOString(), jobs: [] };
+  const jobs = await himalayas({ cache, now: () => now, sleep: async () => {}, request: async url => {
+    urls.push(new URL(url));
+    const isSideWork = new URL(url).searchParams.has('employment_type');
+    return Response.json({ jobs: isSideWork ? [{ ...posting('side-only'), employmentType: 'Part Time',
+      minSalary: 50, maxSalary: 70, currency: 'USD', salaryPeriod: 'hourly' }] : [] });
+  } });
+  assert.ok(urls.some(url => url.searchParams.get('employment_type') === 'Part Time,Contractor'));
+  assert.ok(urls.every(url => url.searchParams.get('country') === 'India'));
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].employmentType, 'Part Time');
+  assert.equal(jobs[0].salary, '50-70 USD hourly');
+  assert.equal(jobs[0].sourceUrl, 'https://himalayas.app');
+  assert.equal(cache.scope, 'engineering-and-sidework-v1');
 });
 
 test('a later rate limit keeps earlier pages and does not cache an incomplete walk', async () => {

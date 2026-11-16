@@ -100,7 +100,8 @@ globalThis.fetch = async (url, options) => {
     guid:'cached-job', title:'Senior Software Engineer', companyName:'Cache Example',
     locationRestrictions:['India'], categories:[], applicationLink:'https://example.com/cache-job',
     description:'React TypeScript JavaScript Node.js Python AWS PostgreSQL GraphQL FastAPI',
-    pubDate:Date.now()/1000, expiryDate:Date.now()/1000+86400
+    pubDate:Date.now()/1000, expiryDate:Date.now()/1000+86400,
+    employmentType:'Part Time', minSalary:50, maxSalary:70, currency:'USD', salaryPeriod:'hourly'
   }]});
 };`);
   const fetching = await run(process.execPath, ['--import', './source-fixture.mjs', 'src/index.ts'], { cwd: scratch, env });
@@ -108,8 +109,13 @@ globalThis.fetch = async (url, options) => {
   const cached = JSON.parse(await get('jobscout:himalayas-cache'));
   assert.equal(cached.jobs.length, 1);
   assert.ok(cached.jobs[0].expiresAt);
+  assert.equal(cached.jobs[0].employmentType, 'Part Time');
+  html = await get('jobscout:report');
+  const freelance = html.match(/<details class="sec" id="freelance"[\s\S]*?(?=<details class="sec"|<\/main>)/)?.[0];
+  assert.match(freelance, /Cache Example/);
+  assert.match(freelance, /USD \$50-\$70\/hour/);
   const requests = JSON.parse(readFileSync(join(scratch, 'himalayas-count.json')));
-  assert.equal(requests, 9);
+  assert.equal(requests, 13);
   const backup = await run(process.execPath, ['--import', './source-fixture.mjs', 'src/index.ts'], { cwd: scratch, env });
   assert.match(backup.stdout, /Himalayas:\s*1/);
   assert.match(backup.stdout, /New since last\s*:\s*0/);

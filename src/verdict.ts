@@ -1,4 +1,5 @@
 import { statedPayUSD, type Scored } from './score.ts';
+import { sideWork, hourlyPayText } from './freelance.ts';
 
 const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 
@@ -23,11 +24,13 @@ export function jobVerdict(job: Scored, profile: any): {
   label: 'APPLY' | 'MAYBE' | 'SKIP'; reason: string;
   pay: 'strong' | 'weak' | 'unclear'; payText: string;
 } {
+  const work = sideWork(job, profile);
   const salary = annualPay(job);
   const target = profile.pay?.targetUSD;
-  const pay = salary && target ? (salary >= target ? 'strong' : 'weak') : 'unclear';
-  const payText = pay === 'unclear' ? 'Annual USD pay unclear'
-    : `USD upper figure $${salary!.toLocaleString('en-US')}, ${pay === 'strong' ? 'meets' : 'below'} your $${target.toLocaleString('en-US')} target`;
+  const annual = salary && target ? (salary >= target ? 'strong' : 'weak') : 'unclear';
+  const annualText = annual === 'unclear' ? 'Annual USD pay unclear'
+    : `USD upper figure $${salary!.toLocaleString('en-US')}, ${annual === 'strong' ? 'meets' : 'below'} your $${target.toLocaleString('en-US')} target`;
+  const { pay, payText } = work ? hourlyPayText(job, profile) : { pay: annual, payText: annualText };
   const threshold = job.eligibility === 'india'
     ? profile.thresholds.india ?? profile.thresholds.worthALook : profile.thresholds.worthALook;
   if (job.formBlock || job.eligibility === 'restricted') {

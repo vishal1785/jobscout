@@ -5,6 +5,39 @@
   "pay": {
     "targetUSD": 80000
   },
+  "freelance": {
+    "targetHourlyUSD": 50,
+    "maxWeeklyHours": 20,
+    "minScore": 55,
+    "dailyPicks": 5,
+    "portals": [
+      {
+        "name": "Braintrust",
+        "url": "https://www.usebraintrust.com/for-talent",
+        "note": "First choice for senior engineering contracts. India payouts supported; filter commitments from 5 to 40 hours/week down to your availability. No talent platform fee; payment costs may apply. Profile, ID verification and skills interview required."
+      },
+      {
+        "name": "Arc",
+        "url": "https://arc.dev/talent",
+        "note": "Screened freelance matching for experienced developers, including India. Free for talent. Contracts usually need 20-40 hours/week, so select only a suitable part-time engagement. Communication and technical screening required."
+      },
+      {
+        "name": "Upwork",
+        "url": "https://www.upwork.com/nx/search/jobs/?q=React%20TypeScript%20Python&contractor_tier=3&hourly_rate=50-&workload=as_needed,part_time&t=0",
+        "note": "Hourly senior React/TypeScript/Python projects with part-time filters. India supported. Service fee is 0-15% per contract and proposals generally cost Connects. Check the client's budget, location and weekly limit. Automatic search requires an approved OAuth API account."
+      },
+      {
+        "name": "Contra",
+        "url": "https://contra.com/opportunities",
+        "note": "Portfolio-led hourly and fixed-price projects; India payouts supported. No commission, but payment/FX costs apply and the free plan has limited job access. Build React, AWS and AI-agent service examples in your profile."
+      },
+      {
+        "name": "Toptal",
+        "url": "https://www.toptal.com/freelance-jobs",
+        "note": "Senior screened network with Indian developers. Part-time engagements are 20 hours/week; hourly work is also available. Set your own rate. Screening typically takes 3-8 weeks, including a test project."
+      }
+    ]
+  },
   "overlapNotes": "3.5-4.5h with CET, 1.5-3h with UK, little with US Pacific",
   "titles": {
     "wanted": [

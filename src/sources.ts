@@ -16,6 +16,8 @@ export type Job = {
   description: string;   // plain text, lowercased later for matching
   tags: string[];
   salary?: string;
+  employmentType?: string; // keep the source's actual commitment, not just its tags
+  sourceUrl?: string;    // attribution when the application URL leaves the source
   directUrl?: string;    // the company's own posting, when we can find it
   formBlock?: string;    // a question on its application form that rules him out
   formQuestions?: string[]; // every question its application form asks, when it could be read
@@ -92,6 +94,7 @@ async function remotive(): Promise<Job[]> {
     description: stripHtml(j.description ?? ''),
     tags: j.tags ?? [],
     salary: j.salary || undefined,
+    employmentType: j.job_type,
   }));
 }
 
@@ -101,7 +104,8 @@ async function remotive(): Promise<Job[]> {
 // someone in India (worldwide ones and those that list India), so a few
 // engineering searches, newest first, reach weeks back instead of hours.
 const HIMALAYAS_QUERIES = ['software engineer', 'developer', 'full stack', 'frontend', 'backend', 'react', 'tech lead', 'ai engineer'];
-export type HimalayasCache = { fetchedAt?: string; jobs?: Job[] };
+const HIMALAYAS_SCOPE = 'engineering-and-sidework-v1';
+export type HimalayasCache = { scope?: string; fetchedAt?: string; jobs?: Job[] };
 
 export async function himalayas(options: {
   cache?: HimalayasCache; apiKey?: string; onWarning?: (message: string) => void;
@@ -111,7 +115,7 @@ export async function himalayas(options: {
   const now = options.now ?? Date.now;
   const fresh = (jobs: Job[]) => jobs.filter((job) => !job.expiresAt || Date.parse(job.expiresAt) > now());
   const age = now() - Date.parse(cache.fetchedAt ?? '');
-  if (age >= 0 && age < 86_400_000 && Array.isArray(cache.jobs)) return fresh(cache.jobs);
+  if (cache.scope === HIMALAYAS_SCOPE && age >= 0 && age < 86_400_000 && Array.isArray(cache.jobs)) return fresh(cache.jobs);
 
   const request = options.request ?? fetch;
   const pause = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -144,9 +148,16 @@ export async function himalayas(options: {
   const rows = new Map<string, any>();
   let complete = true;
   try {
-    for (const q of HIMALAYAS_QUERIES) {
-      for (let page = 1; page <= 4; page++) {
-        const data = await readPage(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=India&sort=recent&page=${page}`);
+    const searches = [
+      ...HIMALAYAS_QUERIES.map(q => ({ q, pages: 4, employment: '' })),
+      // A separate walk reaches side work buried behind full-time engineering
+      // roles. Contractor results still need a part-time commitment to qualify.
+      ...['software engineer', 'developer', 'react', 'python'].map(q => ({ q, pages: 2, employment: 'Part Time,Contractor' })),
+    ];
+    for (const search of searches) {
+      for (let page = 1; page <= search.pages; page++) {
+        const filter = search.employment ? `&employment_type=${encodeURIComponent(search.employment)}` : '';
+        const data = await readPage(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(search.q)}&country=India&sort=recent&page=${page}${filter}`);
         for (const job of data.jobs) rows.set(job.guid ?? job.applicationLink, job);
         if (data.jobs.length < 20) break;
       }
@@ -163,15 +174,17 @@ export async function himalayas(options: {
     title: j.title,
     location: (j.locationRestrictions ?? []).join(', ') || 'Worldwide',
     url: j.applicationLink ?? j.url ?? '',
+    sourceUrl: /^https:\/\/himalayas\.app\//.test(j.guid ?? '') ? j.guid : 'https://himalayas.app',
     directUrl: typeof j.applicationLink === 'string' && !/himalayas\.app/i.test(j.applicationLink) ? j.applicationLink : undefined,
     postedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : new Date().toISOString(),
     expiresAt: j.expiryDate ? new Date(j.expiryDate * 1000).toISOString() : undefined,
     description: stripHtml(j.description ?? j.excerpt ?? ''),
     tags: j.categories ?? [],
-    salary: j.minSalary ? `${j.minSalary}-${j.maxSalary} ${j.currency ?? j.salaryCurrency ?? ''} ${j.salaryPeriod ?? 'annual'}`.trim() : undefined,
+    employmentType: j.employmentType,
+    salary: j.minSalary ? `${j.minSalary}-${j.maxSalary ?? j.minSalary} ${j.currency ?? j.salaryCurrency ?? ''} ${j.salaryPeriod ?? 'annual'}`.trim() : undefined,
   }));
   const open = fresh(jobs);
-  if (complete) { cache.fetchedAt = new Date(now()).toISOString(); cache.jobs = open; }
+  if (complete) { cache.scope = HIMALAYAS_SCOPE; cache.fetchedAt = new Date(now()).toISOString(); cache.jobs = open; }
   return open;
 }
 
@@ -315,6 +328,7 @@ async function jobicy(): Promise<Job[]> {
         postedAt: r.pubDate ?? new Date().toISOString(),
         description: stripHtml(r.jobDescription || r.jobExcerpt || ''),
         tags: [...(r.jobIndustry ?? []), ...(r.jobType ?? []), r.jobLevel].filter(Boolean),
+        employmentType: Array.isArray(r.jobType) ? r.jobType.join(', ') : r.jobType,
       });
     }
     if (!res.hasMore || !res.nextCursor) break;
@@ -425,6 +439,7 @@ async function ashby(w: Watch): Promise<Job[]> {
     description: stripHtml(j.descriptionHtml ?? ''),
     tags: [j.department, j.team].filter(Boolean),
     salary: j.compensation?.compensationTierSummary ?? undefined,
+    employmentType: j.employmentType,
   }));
 }
 
@@ -455,6 +470,7 @@ async function lever(w: Watch): Promise<Job[]> {
     postedAt: j.createdAt ? new Date(j.createdAt).toISOString() : new Date().toISOString(),
     description: stripHtml(j.descriptionPlain ?? j.description ?? ''),
     tags: [j.categories?.team, j.categories?.commitment].filter(Boolean),
+    employmentType: j.categories?.commitment,
   }));
 }
 
@@ -497,6 +513,7 @@ async function smartrecruiters(w: Watch): Promise<Job[]> {
       postedAt: r.releasedDate ?? new Date().toISOString(),
       description: stripHtml(['jobDescription', 'qualifications', 'additionalInformation'].map((k) => sections[k]?.text ?? '').join('\n')),
       tags: [r.function?.label, r.experienceLevel?.label].filter(Boolean),
+      employmentType: r.typeOfEmployment?.label ?? d?.typeOfEmployment?.label,
     };
   });
 }

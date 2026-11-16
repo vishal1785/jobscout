@@ -11,6 +11,7 @@ import { todaysPicks } from './picks.ts';
 import { applyLink } from './forms.ts';
 import { applicationDrafts } from './answers.ts';
 import { jobVerdict } from './verdict.ts';
+import { freelanceLists, sideWork } from './freelance.ts';
 import { followUpDue, jobSnapshot, STATUS_LABELS, type Mark, type SavedJob } from './tracker.js';
 
 type TrackedJob = Mark & { key?: string; job: SavedJob };
@@ -36,7 +37,8 @@ function card(j: Scored, isNew: boolean, packed: boolean, profile: any, pack?: s
   // would read as a precise 05:30 IST. Found is when this tool first saw it.
   const posted = istDate(j.postedAt);
   const found = foundAt ? istDateTime(foundAt) : '';
-  const form = applyLink(j);
+  const form = j.source === 'Himalayas' ? j.url : applyLink(j);
+  const work = sideWork(j, profile);
   const verdict = jobVerdict(j, profile);
   const outreach = applicationDrafts(j, profile);
   return `
@@ -44,7 +46,7 @@ function card(j: Scored, isNew: boolean, packed: boolean, profile: any, pack?: s
     <div class="top">
       <div>
         <h3>${esc(j.title)} ${isNew ? '<span class="new">new</span>' : ''}</h3>
-        <p class="meta">${esc(j.company)} &middot; ${esc(j.location || 'Remote')} &middot; ${esc(j.source)}</p>
+        <p class="meta">${esc(j.company)} &middot; ${esc(j.location || 'Remote')} &middot; ${safeUrl(j.sourceUrl) ? `<a href="${safeUrl(j.sourceUrl)}" target="_blank" rel="noopener">${esc(j.source)}</a>` : esc(j.source)}</p>
         <p class="times">${posted ? `Posted ${esc(posted)} (${age <= 0 ? 'today' : age + 'd ago'})` : 'Posting date unknown'}${found ? ` &middot; Found ${esc(found)}` : ''}</p>
       </div>
       <div class="right">
@@ -54,6 +56,7 @@ function card(j: Scored, isNew: boolean, packed: boolean, profile: any, pack?: s
     </div>
     <p class="verdict"><strong>${verdict.label}</strong> &middot; ${esc(verdict.reason)}</p>
     <p class="pay ${verdict.pay}">${esc(verdict.payText)}</p>
+    ${work ? `<p class="times">${esc(work.kind)} &middot; ${esc(work.hours)}</p>` : ''}
     ${j.salary ? `<p class="salary">${esc(j.salary)}</p>` : ''}
     ${j.matched.length ? `<p class="kw">${j.matched.slice(0, 12).map((m) => `<span>${esc(m)}</span>`).join('')}</p>` : ''}
     ${j.gaps.length ? `<p class="gaps">gaps: ${j.gaps.slice(0, 6).map(esc).join(', ')}</p>` : ''}
@@ -129,6 +132,10 @@ export function buildReport(
   // the morning read is the picks; every full list is folded under them and
   // stays there for the days with time to spare
   const picks = todaysPicks(jobs, seen, profile);
+  const side = freelanceLists(jobs, profile);
+  const hourly = profile.freelance?.targetHourlyUSD ?? 50;
+  const sideCards = (list: Scored[]) => list.map(j => card(j, newIds.has(j.id), j.score >= profile.thresholds.pack, profile, packs.get(j.id), seen[j.id])).join('');
+  const portals = (profile.freelance?.portals ?? []).filter((portal: any) => safeUrl(portal.url));
   const due = marked.filter((mark) => followUpDue(mark));
 
   // built in page order, so the tab bar can list them afterwards
@@ -138,6 +145,21 @@ export function buildReport(
       <ul class="hand" id="followup-list">${due.map(trackerRow).join('')}</ul>`),
     section('picks', 'Today\'s top picks', 'Found since yesterday, best first, at most two per company. This is the list to act on; everything below is folded.', picks.world),
     section('indiapicks', 'India top picks', 'The same, for roles based in India.', picks.india),
+    fold('freelance', 'Freelance &amp; part-time', side.target.length + side.unknown.length, true, `
+      <p class="note">Remote side work for India, including worldwide and Asia listings. Target $${esc(String(hourly))}/hour before fees, up to ${esc(String(profile.freelance?.maxWeeklyHours ?? 20))} stated hours/week. Confirm the schedule before applying. Applied and hidden jobs stay excluded.</p>
+      <div data-rate-group>
+      <h3 class="group">Around $${esc(String(hourly))}/hour or above <span class="count" data-rate-count>${side.target.length}</span></h3>
+      <p class="note">A range may reach the target only at its upper end. The card shows both figures.</p>
+      ${side.target.length ? sideCards(side.target) : '<p class="empty">No matching hourly offers today.</p>'}
+      </div>
+      <details class="rate-unknown" data-rate-group><summary>Rate to confirm (<span data-rate-count>${side.unknown.length}</span>)</summary>
+        <p class="note">Relevant side work without a clear USD hourly offer. Fixed-price and other-currency pay need a quote or confirmation.</p>
+        ${side.unknown.length ? sideCards(side.unknown) : '<p class="empty">Nothing today.</p>'}
+      </details>
+      ${portals.length ? `<details class="portal-list"><summary>Freelance portals to set up (${portals.length})</summary>
+        <p class="note">These portals need your profile or screening. Their private listings are not part of the automatic job count. Check each client's location, hours and net rate.</p>
+        <ul class="hand">${portals.map((portal: any) => `<li><a href="${safeUrl(portal.url)}" target="_blank" rel="noopener">${esc(portal.name)}</a><p>${esc(portal.note)}</p></li>`).join('')}</ul>
+      </details>` : ''}`),
     section('strong', 'All strong matches', 'Every strong match still open, newest first. Check the role is still open before writing anything.', strong, false),
     section('worth', 'All worth a look', 'Decent overlap, or a gap you can answer honestly. Newest first, like every list here.', worth, false),
     section('india', 'All based in India', 'Roles located in India, remote, hybrid or in an office: no visa or time-zone question. The location says whether it means moving.', india, false),
@@ -208,6 +230,11 @@ export function buildReport(
   .new{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
        background:var(--mint);color:var(--rail);padding:2px 7px;border-radius:999px;vertical-align:2px}
   .meta{margin:3px 0 0;font-size:13px;color:var(--soft)}
+  .meta a{color:inherit}
+  .group{margin-top:20px;font-size:.95rem;color:var(--rail)}
+  .rate-unknown,.portal-list{margin-top:20px}
+  .rate-unknown>summary,.portal-list>summary{cursor:pointer;font-size:14px;color:var(--rail)}
+  .portal-list li p{margin:3px 0;color:var(--soft);font-size:13px}
   .right{text-align:right;white-space:nowrap}
   .score{display:inline-block;font-family:var(--mono);font-weight:600;font-size:15px;color:var(--rail)}
   .elig{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-top:4px;color:var(--soft)}
@@ -359,6 +386,9 @@ export function buildReport(
       document.querySelectorAll('.sec').forEach(function (section) {
         var cards = section.querySelectorAll('article.job');
         if (cards.length) count(section.id, section.querySelectorAll('article.job:not(.gone)').length);
+      });
+      document.querySelectorAll('[data-rate-group]').forEach(function (group) {
+        group.querySelector('[data-rate-count]').textContent = group.querySelectorAll('article.job:not(.gone)').length;
       });
     }
     function refreshMarks() {

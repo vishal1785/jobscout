@@ -48,6 +48,7 @@ work runs on Actions rather than in a Vercel function.
 | `api/triage.js` | Report-key POST saves Applied, Not interested, Followed up, Replied, Interview, Rejected or Undo. GET accepts REPORT_KEY or PUBLISH_KEY. PUBLISH_KEY POST with `enrich` only fills missing posting details. Updates compare the previous hash value and write atomically with Lua, retrying concurrent changes. The run excludes every marked job using company\|title. Local marks live in `data/triage.json` |
 | `src/tracker.js` | Shared application history and transitions. Saves posting snapshots, original application date and first follow-up date. `trackerEntries` includes closed postings and recovers older company/title marks. `saveMarkSnapshots` fills older live postings through the endpoint. `followUpDue` requires seven days, awaiting a reply, and no previous follow-up. The page refreshes marks on open and updates progress immediately |
 | `src/verdict.ts` | APPLY/MAYBE/SKIP from fit and eligibility, plus annual USD pay against `pay.targetUSD`. Pay uses the upper figure, and uncertain currency or periods stay unclear. Prep packs also include a CV summary and a hiring-manager message under 400 characters from `applicationDrafts` in answers.ts |
+| `src/freelance.ts` | Side work classification and explicit hourly USD pay. `profile.freelance` sets a $50/hour gross target, max 20 stated hours/week, score cutoff, daily picks and manual portal links. Requires part-time/freelance evidence or a contract with limited weekly hours; excludes full-time, office/hybrid and unconfirmed geography. Target-reaching ranges and unknown rates have separate report groups. Annual salaries are never converted to hourly rates |
 | `profile.json` | All tuning: titles, skill weights, gaps, eligibility phrases, projects, thresholds. The owner edits this |
 | `companies.json` | The owner's list of companies to watch (public; the owner chose that). On 2026-10-27 it gained 108 boards from the Work Wanderers "221 fully-remote companies" PDF (the owner chose public despite its no-redistribution notice): each careers page was scanned for its ATS link, else the name probed, and name-probed boards were checked for identity - "Remote" (General Assembly), "Crisp" (a Dutch grocer) and "Ghost" (AI hardware) were wrong and dropped; "Plane" is plane.so. ~92 had no readable board and 8 use Workable/Breezy, which jobscout cannot read yet. Name only -> board looked up each run; `board: "ats:token"` pins it; `careers` -> "Check by hand" in the report. Replaced watchlist.json. Discovered boards still live in Redis (`jobscout:watchlist`) |
 | `src/companies.ts` | Resolves companies.json to boards. `node src/companies.ts` prints each entry's board, job count and two sample titles, to catch a slug that belongs to another company ("wise" on Greenhouse is not Wise) |
@@ -126,6 +127,13 @@ Public run history (repo is public): `https://api.github.com/repos/vishal1785/jo
 Full logs need a signed-in user; the jobs endpoint shows which step failed.
 
 ## Open items
+
+- Freelance portals checked 2026-11-16: Braintrust, Arc, Upwork, Contra and Toptal support
+  talent in India, but each client can restrict geography and hours. Their account-based
+  opportunities are manual portal links, not counted as fetched jobs. Upwork has an approved
+  OAuth API, with eligibility requirements; no credentials are configured. Himalayas adds
+  four India engineering searches filtered to Part Time/Contractor, capped at two pages each.
+  Its cache scope changes once so the previous engineering-only cache cannot hide side work.
 
 - Himalayas 429 handling (2026-11-13): anonymous API traffic shares a public allowance.
   The previous 32-request walk paused only 250 ms and discarded all pages on one 429.

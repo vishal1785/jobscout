@@ -8,6 +8,7 @@
  * get their own short list, so neither kind crowds out the other.
  */
 import type { Scored } from './score.ts';
+import { freelanceLists } from './freelance.ts';
 
 // 20 hours covers the morning run and GitHub's backup run hours later (which
 // finds nothing new, and must not empty the list), but never yesterday's run,
@@ -16,7 +17,7 @@ const WINDOW_MS = 20 * 3_600_000;
 
 export function todaysPicks(
   jobs: Scored[], seen: Record<string, string>, profile: any, now = Date.now(),
-): { world: Scored[]; india: Scored[] } {
+): { world: Scored[]; india: Scored[]; freelance: Scored[] } {
   const cfg = profile.picks ?? {};
   const perCompany: number = cfg.perCompany ?? 2;
   const fresh = jobs.filter((j) => now - Date.parse(seen[j.id] ?? '') <= WINDOW_MS);
@@ -36,8 +37,10 @@ export function todaysPicks(
   };
 
   const { worthALook, india } = profile.thresholds;
+  const side = freelanceLists(fresh, profile);
   return {
     world: top(fresh.filter((j) => j.eligibility !== 'india' && j.score >= worthALook), cfg.worldwide ?? 15),
     india: top(fresh.filter((j) => j.eligibility === 'india' && j.score >= (india ?? worthALook)), cfg.india ?? 5),
+    freelance: top([...side.target, ...side.unknown], profile.freelance?.dailyPicks ?? 5),
   };
 }

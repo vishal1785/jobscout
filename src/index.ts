@@ -188,8 +188,9 @@ async function main() {
   log('Notification   :');
   // the picks found by this run: the backup run finds none and stays quiet
   const picks = todaysPicks(scored, state.seen, profile);
-  const fresh = [...picks.world, ...picks.india].filter((s) => newIds.has(s.id));
-  log(`  top picks: ${picks.world.length} + ${picks.india.length} India, ${fresh.length} new this run`);
+  const fresh = [...new Map([...picks.world, ...picks.india, ...picks.freelance].map(j => [jobKey(j), j])).values()]
+    .filter((s) => newIds.has(s.id));
+  log(`  top picks: ${picks.world.length} + ${picks.india.length} India + ${picks.freelance.length} freelance, ${fresh.length} new this run`);
   await notify(
     buildDigest(fresh, newIds, profile, 5),
     // in cloud mode the topic comes from the environment only: a cloud-mode test

@@ -99,6 +99,36 @@ Everything lives in `profile.json`; push a change and the next run uses it.
 - `resumeKeywords` - what your resume already says, used to spot missing ATS keywords
 - `thresholds` - when a pack is written, and the strong / worth-a-look cutoffs
 
+## Freelance and part-time work
+
+The **Freelance & part-time** report tab looks for remote side work open worldwide, in
+India or in a bare Asia location. `freelance` in `profile.json` sets the hourly USD target (50, before platform fees),
+maximum stated weekly hours (20), minimum fit score (55), five daily picks and portal links.
+Himalayas adds dedicated India searches for Part Time and Contractor engineering roles;
+existing feeds and company boards also contribute when they carry enough evidence.
+
+An explicit part-time or freelance role qualifies; a generic contract needs stated weekly
+hours within the limit. Full-time, office/hybrid and unconfirmed geography stay out of this
+tab. Jobs with a USD hourly range reaching the target appear first, with both rate figures
+shown. Jobs without a clear USD hourly rate are folded under **Rate to confirm**. Fixed
+project budgets, monthly pay and annual salaries are never converted into hourly offers.
+Applied and Not interested work here too. Fresh qualifying jobs join the daily pick pool.
+
+The folded portal list is for accounts you set up yourself. It does not add private portal
+listings to the automatic job count. Checked on 16 November 2026:
+
+| Portal | Why use it | Main constraint |
+|---|---|---|
+| [Braintrust](https://www.usebraintrust.com/for-talent) | Senior contracts, no talent platform fee; India payments supported | Profile, identity and skills screening; filter the [5-40 hours/week commitments](https://support.usebraintrust.com/hc/en-us/articles/14302783527447-Guide-Getting-a-Job-on-Braintrust) |
+| [Arc](https://arc.dev/talent) | Screened developer matching, free for talent | Typical freelance work is 20-40 hours/week; choose part-time |
+| [Upwork](https://www.upwork.com/pricing/freelancer) | Flexible hourly projects and agreed weekly limits | 0-15% contract fee and proposal Connects; automated search needs an approved OAuth API account |
+| [Contra](https://contra.com/pricing) | Portfolio-led projects, no commission | Payment/FX costs and limited job access on the free plan |
+| [Toptal](https://www.toptal.com/freelance-jobs/faq) | Senior network, hourly or 20-hour/week part-time work | Extensive screening before access to the full network |
+
+All five support talent in India; individual clients can still restrict location and
+availability. No portal guarantees a $50/hour offer. The `portals` array can be edited to
+change the links and notes without changing code.
+
 ## Companies to watch
 
 `companies.json` lists companies whose own boards are fetched on every run. To add one, add
