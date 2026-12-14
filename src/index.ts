@@ -24,6 +24,7 @@ import { buildReport } from './report.ts';
 import { buildDigest, notify } from './notify.ts';
 import { inCloud, assertCloudConfig, load, save, loadMarks, saveMarkSnapshots, KEYS } from './store.ts';
 import { trackerEntries } from './tracker.js';
+import { boardsToRead, updateBoardHealth, unavailableBoards, isUnavailableApplication, type BoardHealth } from './board-health.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const p = (...parts: string[]) => join(root, ...parts);
@@ -55,6 +56,8 @@ async function main() {
     const k = `${w.ats}:${w.token}`;
     if (!known.has(k)) { known.add(k); watchlist.push(w); }
   }
+  const healthPath = p('data', 'board-health.json');
+  const boardHealth = await load<BoardHealth>(KEYS.boardHealth, healthPath, {});
 
   // what has been shown before. Locally the jobs are kept too, for --no-fetch.
   const statePath = p('data', 'jobs.json');
@@ -71,7 +74,30 @@ async function main() {
     const cachePath = p('data', 'himalayas.json');
     const cache = await load<HimalayasCache>(KEYS.himalayas, cachePath, {});
     const previousFetch = cache.fetchedAt;
-    jobs = await fetchAll(watchlist, log, health, cache);
+    const previousHealth = JSON.stringify(boardHealth);
+    const activeBoards = boardsToRead(watchlist, boardHealth);
+    log(`  company boards awaiting a later retry: ${watchlist.length - activeBoards.length}`);
+    const portalBoards: Watch[] = [];
+    jobs = await fetchAll(activeBoards, log, health, cache, portalBoards, watchlist);
+    for (const board of portalBoards) {
+      const key = `${board.ats}:${board.token}`;
+      if (!known.has(key)) { known.add(key); watchlist.push(board); }
+    }
+    if (portalBoards.length) {
+      const seeded = new Set(seed.map(w => `${w.ats}:${w.token}`));
+      await save(KEYS.boards, boardsPath, JSON.stringify(watchlist.filter(w => !seeded.has(`${w.ats}:${w.token}`))));
+      log(`  directory boards added: ${portalBoards.length}`);
+    }
+    updateBoardHealth(boardHealth, health);
+    for (const board of watchlist) {
+      const replacement = `${board.ats}:${board.token}`;
+      const result = health.find(h => h.boardKey === replacement);
+      if (!board.replaces || !result || result.error || !boardHealth[board.replaces]) continue;
+      boardHealth[board.replaces].replacement = replacement;
+      const old = health.find(h => h.boardKey === board.replaces);
+      if (old) old.replacement = replacement;
+    }
+    if (JSON.stringify(boardHealth) !== previousHealth) await save(KEYS.boardHealth, healthPath, JSON.stringify(boardHealth));
     if (cache.fetchedAt && cache.fetchedAt !== previousFetch) {
       const value = JSON.stringify(cache);
       if (Buffer.byteLength(value, 'utf8') <= 4 * 1024 * 1024) await save(KEYS.himalayas, cachePath, value);
@@ -82,6 +108,15 @@ async function main() {
     // jobs: stop before an empty report replaces yesterday's good one
     if (!jobs.length) throw new Error('every source failed - the last report is left in place');
   }
+  unwatched.push(...unavailableBoards(watchlist, boardHealth));
+  const activeKeys = new Set(boardsToRead(watchlist, boardHealth).map(w => `${w.ats}:${w.token}`));
+  const unavailable = new Set(watchlist.map(w => `${w.ats}:${w.token}`).filter(key => !activeKeys.has(key)));
+  // Aggregators can keep advertising a role after its entire application board
+  // disappears. Do not offer an application URL already known to return 404.
+  const usable = jobs.filter(job => !isUnavailableApplication(job.url, unavailable));
+  if (usable.length !== jobs.length) log(`  jobs with unavailable application boards: ${jobs.length - usable.length} skipped`);
+  jobs = usable;
+  for (const job of jobs) if (isUnavailableApplication(job.directUrl, unavailable)) job.directUrl = undefined;
 
   const newIds = new Set<string>();
   const today = new Date().toISOString();
@@ -97,7 +132,7 @@ async function main() {
     const cachePath = p('data', 'boards.json');
     const before: BoardCache = await load(KEYS.boardCache, cachePath, {} as BoardCache);
     const { resolved, discovered, cache } = await resolveDirectLinks(
-      scored, before, { minScore: profile.thresholds.worthALook, maxProbes: 40 }, log,
+      scored, before, { minScore: profile.thresholds.worthALook, maxProbes: 40, unavailable }, log,
     );
     await save(KEYS.boardCache, cachePath, JSON.stringify(cache));
     log(`  direct links: ${resolved}`);

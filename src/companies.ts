@@ -35,7 +35,7 @@ export async function resolveCompanies(list: Company[]): Promise<{ boards: Watch
     if (!name) continue;
     if (c.board) {
       const w = parseBoard(c.board, name);
-      if (w) boards.push(w);
+      if (w) boards.push({ ...w, ...(c.careers ? { careers: c.careers } : {}) });
       else unwatched.push({ name, careers: c.careers, why: `"board" should be ats:token, not "${c.board}"` });
       continue;
     }

@@ -45,6 +45,7 @@ export const KEYS = {
   report: 'jobscout:report',           // the rendered page
   boards: 'jobscout:watchlist',        // company boards found by running, kept out of git
   boardCache: 'jobscout:board-cache',  // which companies were already looked up
+  boardHealth: 'jobscout:board-health', // missing board addresses and when to retry
   himalayas: 'jobscout:himalayas-cache', // daily feed reused by later runs
 };
 

@@ -131,6 +131,18 @@ change the links and notes without changing code.
 
 ## Companies to watch
 
+The report's **Additional job portals** section links Crossover, Borderly and OpenToMe.
+Crossover is a manual full-time search with an explicit monitoring notice; its public CMS
+includes closed roles, so CMS status alone is not imported as proof of an opening. Borderly
+is manual because its [terms](https://borderlyglobal.com/terms/) require permission for bulk copying.
+
+OpenToMe's public feed is used to discover original Ashby, Greenhouse and Lever boards for
+India-relevant engineering titles. Up to five new boards are checked per run, stopping
+discovery when 200 boards are already watched. Discovered boards are saved privately and
+their own postings go through the existing scoring, form checks and application marks.
+Already watched or paused boards are excluded from discovery. Zero new boards is normal.
+Manual portals contribute no jobs to the fetched count. Links and notes live in `profile.portals`.
+
 `companies.json` lists companies whose own boards are fetched on every run. To add one, add
 `{ "name": "Acme" }`; the run looks its board up on Ashby, Greenhouse and Lever. When the
 lookup lands on the wrong company, or the board is elsewhere, give it explicitly as
@@ -144,6 +156,19 @@ node src/companies.ts
 ```
 
 The file is public, like the rest of the repo.
+
+An entry can have both `board` and `careers`: its board is fetched normally and its official
+careers page is the fallback if the board goes away. A board returning HTTP 404 or 410 moves
+to **Check by hand**, with a retry date in IST. Its identity is retained in private storage,
+and it is checked again after seven days. A recovered board resumes automatically. Temporary
+errors such as 429 and 503 remain in the report's warning band and are checked on the next run.
+Cached and source-provided application links to a paused board are not offered. Aggregator
+postings whose application URL is on that board are left out until it recovers.
+For missing Greenhouse boards, a bounded recovery check looks for an Ashby board with the
+same slug, matching organisation name and matching official website domain. The new public
+board must read successfully before it replaces the old address. Directory links can also
+identify a provider change. Verified replacements and retired addresses stay in private
+storage; job eligibility is still assessed from the new employer postings.
 
 ## The report
 

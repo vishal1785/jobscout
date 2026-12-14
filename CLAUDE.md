@@ -52,11 +52,12 @@ work runs on Actions rather than in a Vercel function.
 | `profile.json` | All tuning: titles, skill weights, gaps, eligibility phrases, projects, thresholds. The owner edits this |
 | `companies.json` | The owner's list of companies to watch (public; the owner chose that). On 2026-10-27 it gained 108 boards from the Work Wanderers "221 fully-remote companies" PDF (the owner chose public despite its no-redistribution notice): each careers page was scanned for its ATS link, else the name probed, and name-probed boards were checked for identity - "Remote" (General Assembly), "Crisp" (a Dutch grocer) and "Ghost" (AI hardware) were wrong and dropped; "Plane" is plane.so. ~92 had no readable board and 8 use Workable/Breezy, which jobscout cannot read yet. Name only -> board looked up each run; `board: "ats:token"` pins it; `careers` -> "Check by hand" in the report. Replaced watchlist.json. Discovered boards still live in Redis (`jobscout:watchlist`) |
 | `src/companies.ts` | Resolves companies.json to boards. `node src/companies.ts` prints each entry's board, job count and two sample titles, to catch a slug that belongs to another company ("wise" on Greenhouse is not Wise) |
+| `src/board-health.ts` | Retains unavailable 404/410 boards in private state, pauses them for seven days and shows manual links plus IST retry dates under Check by hand. Recovered boards resume automatically; rate limits, outages and timeouts keep normal warning handling. Paused boards are excluded from cached/source-provided direct links, primary application URLs and fresh probes |
 | `src/time.ts` | IST formatting (`Asia/Kolkata`, set explicitly since Actions runs in UTC). Report: posted = date only, found (first seen, from `state.seen`) = date and time |
 | `test/fake-vercel.mjs` | Local stand-in for Vercel + Upstash; see Testing |
 
 Store keys: `jobscout:state` (seen ids), `jobscout:report`, `jobscout:watchlist`,
-`jobscout:board-cache`, `jobscout:himalayas-cache` (a successful read reused for 24 hours),
+`jobscout:board-cache`, `jobscout:board-health` (404/410 retry dates), `jobscout:himalayas-cache` (a successful read reused for 24 hours),
 and the `jobscout:triage` hash (written only by api/triage.js; it is a
 hash, so /api/store's GET cannot read it). `/api/store` only accepts keys matching `^jobscout:[a-z-]{1,40}$`.
 
@@ -127,6 +128,24 @@ Public run history (repo is public): `https://api.github.com/repos/vishal1785/jo
 Full logs need a signed-in user; the jobs endpoint shows which step failed.
 
 ## Open items
+
+- Missing-board recovery now checks up to three same-slug Ashby organisation pages for
+  failed Greenhouse boards. Require matching organisation name, public website domain and
+  hosted slug, then a successful native read before retiring the old address. Persist the
+  replacement in private board health and watchlist records, never in public company lists.
+
+- Additional portals (2026-12-14): OpenToMe's public `data/jobs.json` supplies discovery
+  candidates only; fetch original employer boards, up to five per run and a 200-board
+  ceiling. Persist successful discoveries privately in the existing watchlist, exclude
+  watched/paused identities, and do not import its eligibility labels. `profile.portals`
+  provides manual Crossover and Borderly links. Crossover's public CMS includes roles no
+  longer accepting applications; Borderly requires permission for bulk copying.
+
+- Board addresses checked 2026-12-04: Automattic's configured Greenhouse board and an
+  automatically discovered Ashby board both returned 404. Official company pages had no
+  usable replacement board. Keep the board
+  identities and retry weekly, with manual links in the report. Automattic's companies.json
+  entry has its official careers URL as a fallback. Discovered board health stays private.
 
 - Freelance portals checked 2026-11-16: Braintrust, Arc, Upwork, Contra and Toptal support
   talent in India, but each client can restrict geography and hours. Their account-based

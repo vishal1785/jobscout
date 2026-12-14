@@ -13,7 +13,7 @@
     { "name": "Circle", "board": "ashby:circle" },
     { "name": "B12", "board": "greenhouse:b12" },
     { "name": "OpenZeppelin", "board": "greenhouse:openzeppelin" },
-    { "name": "Automattic", "board": "greenhouse:automatticcareers" },
+    { "name": "Automattic", "board": "greenhouse:automatticcareers", "careers": "https://automattic.com/work-with-us/jobs/" },
     { "name": "Canonical", "board": "greenhouse:canonical" },
     { "name": "Deel", "board": "ashby:Deel" },
     { "name": "Lever", "board": "lever-eu:lever" },

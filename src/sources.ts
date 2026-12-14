@@ -28,12 +28,12 @@ const UA = 'jobscout/1.0 (personal job search; contact vishal1785@gmail.com)';
 
 async function getJson(url: string): Promise<any> {
   const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' } });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText}`), { status: res.status });
   return res.json();
 }
 
-async function getText(url: string): Promise<string> {
-  const res = await fetch(url, { headers: { 'user-agent': UA } });
+async function getText(url: string, timeoutMs?: number): Promise<string> {
+  const res = await fetch(url, { headers: { 'user-agent': UA }, ...(timeoutMs ? {signal:AbortSignal.timeout(timeoutMs)} : {}) });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.text();
 }
@@ -414,7 +414,7 @@ function agoToIso(n?: string, unit?: string): string {
  * a board. Lever runs a separate EU instance, which some companies (Lever itself)
  * are hosted on, hence 'lever-eu'.
  */
-export type Watch = { ats: 'ashby' | 'greenhouse' | 'lever' | 'lever-eu' | 'smartrecruiters'; token: string; label?: string };
+export type Watch = { ats: 'ashby' | 'greenhouse' | 'lever' | 'lever-eu' | 'smartrecruiters'; token: string; label?: string; careers?: string; replaces?: string };
 
 /** A job that came straight from a company's own board, not an aggregator. */
 export const isBoard = (source: string) => /^(Ashby|Greenhouse|Lever|SmartRecruiters)\//.test(source);
@@ -533,11 +533,79 @@ export async function fetchBoard(w: Watch): Promise<Job[]> {
 }
 
 /** How each source did on a run, so a scraper that quietly breaks shows up in the report. */
-export type SourceHealth = { name: string; count: number; error?: string; warning?: string; board: boolean };
+export type SourceHealth = { name: string; count: number; error?: string; warning?: string; board: boolean; boardKey?: string; status?: number; discovery?: boolean; replacement?: string };
 
-export async function fetchAll(watchlist: Watch[], log = console.log, health: SourceHealth[] = [], himalayasCache: HimalayasCache = {}): Promise<Job[]> {
+/** Use the directory to find original boards, never its inferred eligibility. */
+export function discoverOpenToMeBoards(data: any, known: Set<string>, limit = 5, missing: Watch[] = [], replacementsOnly = false, ordinaryLimit = limit): Watch[] {
+  if (!Array.isArray(data?.jobs)) throw new Error('OpenToMe jobs response is invalid');
+  const out: Watch[] = [];
+  const seen = new Set(known);
+  let ordinaryCount = 0;
+  const normal = (value: string) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const previous = (row: any) => missing.find(w => normal(w.label ?? w.token) === normal(row?.company));
+  const rows = [...data.jobs].sort((a,b) => Number(Boolean(previous(b))) - Number(Boolean(previous(a))));
+  for (const row of rows) {
+    if (out.length >= limit) break;
+    if (!row || typeof row !== 'object') continue;
+    const old = previous(row);
+    if (replacementsOnly && !old) continue;
+    if (!old && ordinaryCount >= ordinaryLimit) continue;
+    if (!ENGINEERING.test(row.title ?? '') || (!old && !/\b(india|worldwide|anywhere|global|asia|apac)\b/i.test(row.locationRaw ?? ''))) continue;
+    const match = /^(ashby|greenhouse|lever):([A-Za-z0-9._-]{1,80}):/.exec(row.id ?? '');
+    if (!match || seen.has(`${match[1]}:${match[2]}`)) continue;
+    if (old && (old.token !== match[2] || old.ats === match[1])) continue;
+    try {
+      const url = new URL(row.url);
+      const hosts = { ashby: ['jobs.ashbyhq.com'], greenhouse: ['boards.greenhouse.io', 'job-boards.greenhouse.io'], lever: ['jobs.lever.co'] };
+      if (url.protocol !== 'https:' || !hosts[match[1]].includes(url.hostname)
+        || decodeURIComponent(url.pathname.split('/')[1]) !== match[2]) continue;
+    } catch { continue; }
+    seen.add(`${match[1]}:${match[2]}`);
+    if (!old) ordinaryCount++;
+    out.push({ ats: match[1] as Watch['ats'], token: match[2], label: String(row.company || match[2]),
+      ...(old ? {replaces:`${old.ats}:${old.token}`} : {}) });
+  }
+  return out;
+}
+
+export function ashbyReplacement(board: Watch, html: string): Watch | null {
+  if (board.ats !== 'greenhouse') return null;
+  const block = /"organization":\{([\s\S]{0,2000})/.exec(html)?.[1]?.split('"theme"')[0];
+  if (!block || /"isDemoOrg":true/.test(block)) return null;
+  const field = (name: string): string => {
+    const match = new RegExp('"' + name + '":("(?:\\\\.|[^"\\\\])*")').exec(block);
+    return match ? JSON.parse(match[1]) : '';
+  };
+  const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g,'');
+  try {
+    const site = new URL(field('publicWebsite'));
+    if (site.protocol !== 'https:' || normal(site.hostname.replace(/^www\./,'').split('.')[0]) !== normal(board.token)
+      || normal(field('name')) !== normal(board.label ?? board.token) || field('hostedJobsPageSlug') !== board.token) return null;
+    return {...board,ats:'ashby',careers:site.href,replaces:`${board.ats}:${board.token}`};
+  } catch { return null; }
+}
+
+async function opentome(watchlist: Watch[], discovered: Watch[], missing: Watch[]): Promise<Job[]> {
+  const known = new Set(watchlist.map(w => `${w.ats}:${w.token}`));
+  // Verify public organisation identity before changing providers. A matching
+  // slug alone can belong to an unrelated company.
+  for (const board of missing.filter(w => w.ats === 'greenhouse' && !known.has(`ashby:${w.token}`)).slice(0,3)) {
+    try {
+      const replacement = ashbyReplacement(board, await getText(`https://jobs.ashbyhq.com/${encodeURIComponent(board.token)}`,10000));
+      if (replacement) { discovered.push(replacement); known.add(`ashby:${replacement.token}`); }
+    } catch { /* Keep the unavailable board's manual fallback. */ }
+  }
+  const data = await getJson('https://opentome.co/data/jobs.json');
+  // Bound long-term growth as well as each run so company reads fit Actions.
+  const limit = Math.max(0, Math.min(5, 200 - watchlist.length));
+  const candidates = discoverOpenToMeBoards(data, known, Math.max(0,Math.max(limit, Math.min(5,missing.length))-discovered.length), missing, limit === 0, limit);
+  discovered.push(...candidates);
+  return []; // The runner reads each new board with normal health handling.
+}
+
+export async function fetchAll(watchlist: Watch[], log = console.log, health: SourceHealth[] = [], himalayasCache: HimalayasCache = {}, discovered: Watch[] = [], discoveryWatchlist = watchlist): Promise<Job[]> {
   let himalayasWarning: string | undefined;
-  const tasks: Array<[string, () => Promise<Job[]>]> = [
+  const tasks: Array<[string, () => Promise<Job[]>, Watch?]> = [
     ['RemoteOK', remoteok],
     ['Remotive', remotive],
     ['Himalayas', () => himalayas({ cache: himalayasCache, onWarning: (message) => { himalayasWarning = message; } })],
@@ -546,23 +614,34 @@ export async function fetchAll(watchlist: Watch[], log = console.log, health: So
     ['WorkingNomads', workingnomads],
     ['RealWorkFromAnywhere', realworkfromanywhere],
     ['HackerNews', hackernews],
-    ...watchlist.map((w): [string, () => Promise<Job[]>] => [`${w.ats}:${w.label ?? w.token}`, () => fetchBoard(w)]),
+    ...watchlist.map((w): [string, () => Promise<Job[]>, Watch] => [`${w.ats}:${w.label ?? w.token}`, () => fetchBoard(w), w]),
+    ['OpenToMe', () => {
+      const active = new Set(watchlist.map(w => `${w.ats}:${w.token}`));
+      const failed = new Set(health.filter(h => h.board && [404,410].includes(h.status ?? 0)).map(h => h.boardKey));
+      return opentome(discoveryWatchlist, discovered, discoveryWatchlist.filter(w => failed.has(`${w.ats}:${w.token}`) || !active.has(`${w.ats}:${w.token}`)));
+    }],
   ];
 
   // Actions logs are public: a board's name says where he is looking, so in the
   // cloud boards are summed into one line and only the job sites are named
   const quiet = Boolean(process.env.CI);
   const all: Job[] = [];
-  for (const [name, run] of tasks) {
-    const board = name.includes(':');          // board tasks are named ats:company
+  for (const [name, run, watch] of tasks) {
+    const board = Boolean(watch);
+    const identity = watch ? { boardKey: `${watch.ats}:${watch.token}` } : {};
     try {
       const jobs = await run();
       if (!(quiet && board)) log(`  ${name}: ${jobs.length}`);
       all.push(...jobs);
-      health.push({ name, count: jobs.length, board, ...(name === 'Himalayas' && himalayasWarning ? { warning: himalayasWarning } : {}) });
+      health.push({ name, count: jobs.length, board, ...identity, ...(name === 'Himalayas' && himalayasWarning ? { warning: himalayasWarning } : {}),
+        ...(name === 'OpenToMe' ? { discovery: true } : {}) });
     } catch (err: any) {
       if (!(quiet && board)) log(`  ${name}: FAILED (${err.message})`);
-      health.push({ name, count: 0, error: String(err.message).slice(0, 80), board });
+      health.push({ name, count: 0, error: String(err.message).slice(0, 80), board, ...identity,
+        ...(Number.isInteger(err.status) ? { status: err.status } : {}) });
+    }
+    if (name === 'OpenToMe') {
+      for (const w of discovered) tasks.push([`${w.ats}:${w.label ?? w.token}`, () => fetchBoard(w), w]);
     }
     await new Promise((r) => setTimeout(r, 400)); // be a polite client
   }

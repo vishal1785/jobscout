@@ -11,6 +11,7 @@
  */
 import type { Scored } from './score.ts';
 import { isBoard } from './sources.ts';
+import { isUnavailableApplication } from './board-health.ts';
 
 type BoardHit = { ats: 'ashby' | 'greenhouse' | 'lever'; token: string; postings: Array<{ title: string; url: string }> };
 // the cache remembers WHICH board a company uses, not its postings: those are
@@ -77,7 +78,7 @@ export function boardHome(board: { ats: BoardHit['ats']; token: string }): strin
 export async function resolveDirectLinks(
   jobs: Scored[],
   cache: BoardCache,
-  opts: { minScore: number; maxProbes: number },
+  opts: { minScore: number; maxProbes: number; unavailable?: Set<string> },
   log = console.log,
 ): Promise<{ resolved: number; discovered: BoardHit[]; cache: BoardCache }> {
   const fresh = (e?: CacheEntry) => e && Date.now() - new Date(e.checked).getTime() < CACHE_DAYS * 86_400_000;
@@ -86,7 +87,12 @@ export async function resolveDirectLinks(
   let probes = 0;
   let resolved = 0;
 
+  for (const [key, entry] of Object.entries(cache)) {
+    if (entry.board && opts.unavailable?.has(`${entry.board.ats}:${entry.board.token}`)) delete cache[key];
+  }
+
   for (const job of jobs) {
+    if (isUnavailableApplication(job.directUrl, opts.unavailable)) job.directUrl = undefined;
     if (job.directUrl) continue;                       // the source already gave us one
     if (job.score < opts.minScore) continue;
     if (isBoard(job.source)) continue;               // already a direct board
@@ -100,6 +106,7 @@ export async function resolveDirectLinks(
       let board: BoardHit | null = null;
       outer: for (const token of slugVariants(job.company)) {
         for (const ats of ['ashby', 'greenhouse', 'lever'] as const) {
+          if (opts.unavailable?.has(`${ats}:${token}`)) continue;
           probes++;
           board = await tryBoard(ats, token);
           await new Promise((r) => setTimeout(r, 150));

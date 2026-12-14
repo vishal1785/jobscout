@@ -169,15 +169,26 @@ export function buildReport(
       <p class="note">Application history, including closed postings. Update a response here, or use Undo to restore a job.</p>
       <ul class="hand" id="marked-list">${marked.map(trackerRow).join('')}</ul>`));
   if (unwatched.length) body.push(fold('hand', 'Check by hand', unwatched.length, false, `
-      <p class="note">Companies in companies.json whose jobs cannot be fetched. Worth a look at their own careers page now and then.</p>
+      <p class="note">Companies to check on their own careers pages. Missing boards show when they will be checked again.</p>
       <ul class="hand">${unwatched.map((u) => `<li>${safeUrl(u.careers) ? `<a href="${safeUrl(u.careers)}" target="_blank" rel="noopener">${esc(u.name)}</a>` : esc(u.name)} <span>${esc(u.why)}</span></li>`).join('')}</ul>`));
 
+  const extraPortals = (profile.portals ?? []).filter((portal: any) => safeUrl(portal.url));
+  if (extraPortals.length) body.push(fold('portals', 'Additional job portals', extraPortals.length, false, `
+    <p class="note">Additional places to search. Manual listings are not included in fetched job counts.</p>
+    <ul class="hand">${extraPortals.map((portal: any) => `<li><a href="${safeUrl(portal.url)}" target="_blank" rel="noopener">${esc(portal.name)}</a><span>${esc(portal.note)}</span></li>`).join('')}</ul>`));
   const nav = tabs.map((t) => `<a href="#${t.id}">${t.title} <b>${t.count}</b></a>`).join('');
 
   // a job site that returns nothing has usually changed its page or its API,
   // and the run carries on without it; say so where it will be seen. A company
   // board with no openings is normal, so boards count only when they fail.
-  const down = ((stats.health ?? []) as SourceHealth[]).filter((h) => h.error || h.warning || (!h.board && h.count === 0));
+  const down = ((stats.health ?? []) as SourceHealth[]).filter((h) => {
+    // Missing boards have a manual link and retry date. Keep temporary errors
+    // in the warning band rather than presenting them as closed boards.
+    if (h.board && [404, 410].includes(h.status ?? 0) && h.replacement) return false;
+    if (h.board && [404, 410].includes(h.status ?? 0)
+      && unwatched.some(u => u.name === h.name.slice(h.name.indexOf(':') + 1))) return false;
+    return h.error || h.warning || (!h.board && !h.discovery && h.count === 0);
+  });
   const warn = down.length
     ? `<p class="warn">${down.map((h) => h.warning ? `${esc(h.name)} returned ${h.count} jobs. ${esc(h.warning)}`
       : h.error ? `${esc(h.name)} could not be read (${esc(h.error)}).`

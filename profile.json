@@ -5,6 +5,11 @@
   "pay": {
     "targetUSD": 80000
   },
+  "portals": [
+    { "name": "Crossover", "url": "https://www.crossover.com/remote-jobs/india", "note": "Manual full-time search. Check each role is accepting applications and permits India; category pages can show overseas roles. Typical commitment is 40 hours/week. WorkSmart monitoring includes screenshots and webcam photos. Public CMS content alone is not proof a role is open." },
+    { "name": "Borderly", "url": "https://borderlyglobal.com/remote-jobs/india/", "note": "Manual India-eligible remote search, including contract and part-time roles. Confirm languages and geography on the original posting. Bulk copying requires the site's permission; its listings are not automatically imported." },
+    { "name": "OpenToMe", "url": "https://opentome.co/", "note": "Automatically discovers up to five new India-relevant engineering company boards per run, within a 200-board discovery ceiling. Original employer postings are fetched and scored with your rules. The portal's eligibility labels are not imported. Browse manually for wider coverage." }
+  ],
   "freelance": {
     "targetHourlyUSD": 50,
     "maxWeeklyHours": 20,
