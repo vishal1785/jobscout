@@ -5,9 +5,10 @@
   "type": "module",
   "description": "Finds worldwide-remote engineering roles worth applying to, and prepares for them. Never submits anything.",
   "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
     "scout": "node src/index.ts",
     "scout:open": "node src/index.ts --open",
     "report": "node src/index.ts --no-fetch"
   },
-  "engines": { "node": ">=22.6" }
+  "engines": { "node": "24.x" }
 }

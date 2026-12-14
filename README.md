@@ -227,6 +227,20 @@ public repo are public too, so a cloud run prints counts only - never a company,
 link. Two keys rather than one because the report key travels in every notification and ends
 up in browser history: whoever can read the report must not be able to replace it.
 
+## Tests and deployment checks
+
+Run `npm test` with Node 24. GitHub Actions runs the complete suite on every push
+and pull request; it can also be started manually from the CI workflow. Tests use
+fixtures and a temporary fake Vercel/Redis server, without production secrets or
+phone notifications. The cloud test clones the checkout into a temporary directory
+and verifies report storage, retries, discovery and application tracking.
+
+Vercel runs the same `npm test` command during its build. A failing test blocks
+that deployment and leaves the previous production deployment serving traffic.
+GitHub CI and Vercel run independently; Vercel enforces its own test gate rather
+than waiting for the GitHub check. No additional secrets are required. The daily
+scout workflow remains separate from these checks.
+
 ## Running it on a laptop
 
 Optional - nothing needs to run locally. But it is handy for trying a `profile.json` change:

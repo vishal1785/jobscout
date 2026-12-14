@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm test",
   "rewrites": [{ "source": "/r", "destination": "/api/report" }],
   "crons": [{ "path": "/api/kick", "schedule": "0 2 * * *" }],
   "headers": [

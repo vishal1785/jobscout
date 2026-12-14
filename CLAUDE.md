@@ -108,6 +108,13 @@ Seven review rounds went into this; only change it with a concrete failing paylo
 
 ## Testing - do this before pushing anything that touches the cloud path
 
+`npm test` runs all test files on Node 24. `.github/workflows/ci.yml` runs it on
+every push and pull request, with read-only repository permissions and no scout
+secrets. `vercel.json` also sets `buildCommand` to `npm test`, so Vercel cannot
+publish a deployment whose tests fail, including dashboard redeploys. GitHub CI
+and the Vercel build run independently; both execute the same suite. Keep the
+daily scout workflow separate from CI. No application dependencies are needed.
+
 The original CI failure (writing to gitignored data/) passed every local test because the laptop
 had the folder. So test from a fresh clone, in cloud mode:
 
